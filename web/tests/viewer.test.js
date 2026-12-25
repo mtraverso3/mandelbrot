@@ -20,8 +20,9 @@ suite('views', { timeout: 60_000 }, () => {
             ['1.2345678901234567e%2B30', '1.2345678901234567e30'],
             ['0.05', '0.05'],
             ['1e250', '1e250'],
+            ['1e1000', '1e1000'],
             // The preset's
-            ['1e251', '74370000'],
+            ['1e1001', '74370000'],
             ['Infinity', '74370000'],
             ['0', '74370000'],
             ['', '74370000'],
@@ -476,13 +477,13 @@ for (const gpu of [false, true]) {
         });
 
         test('arrives at the deepest zoom', async () => {
-            const page = await viewer.open('#x=0&y=1&z=4e249&it=1500');
+            const page = await viewer.open('#x=0&y=1&z=4e999&it=6000');
             await page.keyboard.press(' ');
             await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'true');
             await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'false');
             await finished(page);
             await page.waitForTimeout(600);
-            assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'), '1e250');
+            assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'), '1e1000');
             assert.ok(await page.evaluate(() => !document.querySelector('#zoom-limit').hidden));
             await assertDraws(page);
         });

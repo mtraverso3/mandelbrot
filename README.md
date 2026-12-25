@@ -14,7 +14,7 @@ Interactive web explorer at: https://mandelbrot.mtraverso.net/
 ## Features
 - The Mandelbrot set and its relatives: Burning Ship, Tricorn, Celtic and Buffalo
 - Preset locations or custom coordinates
-- Deep zoom down to 10²⁵⁰, using perturbation theory past the limits of 64-bit floats
+- Deep zoom down to 10¹⁰⁰⁰, using perturbation theory past the limits of 64-bit floats
 - Automatic iteration limits, normal-map or flat shading, and optional antialiasing
 - Color palettes: classic, fire, ocean, mono and sunset, or your own gradients, with adjustable
   color density, light, outline and interior color

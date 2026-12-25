@@ -26,7 +26,7 @@ impl Scaled {
     }
 
     /// `mantissa * 2^exponent` for any finite mantissa.
-    const fn new(mantissa: f64, exponent: i32) -> Self {
+    pub(crate) const fn new(mantissa: f64, exponent: i32) -> Self {
         if mantissa == 0.0 {
             return Self::ZERO;
         }
@@ -42,6 +42,33 @@ impl Scaled {
             mantissa: f64::from_bits(bits & !(0x7ff << 52) | 1022 << 52),
             exponent: exponent + biased - 1022,
         }
+    }
+
+    pub(crate) fn pow2(exponent: i32) -> Self {
+        Self::new(1.0, exponent)
+    }
+
+    pub(crate) fn parts(self) -> (f64, i32) {
+        (self.mantissa, self.exponent)
+    }
+
+    /// The power of 2 just above its size.
+    pub(crate) fn exponent(self) -> i32 {
+        if self.mantissa == 0.0 {
+            i32::MIN / 4
+        } else {
+            self.exponent
+        }
+    }
+
+    /// Of a fixed point number, but for its last bits.
+    pub(crate) fn from_fixed(value: &BigInt, frac_bits: u32) -> Self {
+        let shift = value.bits().saturating_sub(64);
+        let top = (value >> shift as usize).to_f64();
+        Self::new(
+            top.expect("64-bit values fit in f64"),
+            shift as i32 - frac_bits as i32,
+        )
     }
 
     /// The nearest number to `numerator / denominator`, which has to have a positive denominator.
@@ -116,6 +143,16 @@ impl Scaled {
     pub fn exp2(exponent: f64) -> Self {
         let whole = exponent.floor();
         Self::new((exponent - whole).exp2(), whole as i32)
+    }
+}
+
+/// `mantissa * 2^exponent`, which rounds twice if it is subnormal.
+#[inline(always)]
+pub(crate) fn ldexp(mantissa: f64, exponent: i32) -> f64 {
+    match exponent {
+        -1022..=1023 => mantissa * pow2(exponent),
+        1024.. => mantissa * pow2(1023) * pow2((exponent - 1023).min(1023)),
+        _ => mantissa * pow2(-1022) * pow2((exponent + 1022).max(-1022)),
     }
 }
 

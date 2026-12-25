@@ -1,4 +1,5 @@
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
+use crate::deep::unit_exponent;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::ReferenceOrbit;
 use crate::probe::Points;
@@ -120,7 +121,7 @@ impl Default for RenderOptions {
 
 pub(crate) const ESCAPE_RADIUS_SQR: f64 = 100.0 * 100.0;
 pub const PERTURBATION_ZOOM: Zoom = Zoom::from_f64(1e10);
-pub const MAX_ZOOM: Zoom = Zoom::from_f64(1e250);
+pub const MAX_ZOOM: Zoom = Zoom::MAX;
 pub(crate) const LANES: usize = 8;
 const PROBE_COLUMNS: usize = 64;
 const MIN_BANDS: f64 = 4.0;
@@ -456,7 +457,7 @@ impl Renderer {
         });
         let (center_x, center_y) = (self.frame.center_x, self.frame.center_y);
         match &self.orbit {
-            Some(orbit) => Points::perturbed(orbit.clone(), offsets),
+            Some(orbit) => Points::perturbed(orbit.clone(), self.frame.unit, offsets),
             None => Points::direct(
                 self.view.formula,
                 offsets.map(|(dx, dy)| (center_x + dx, center_y + dy)),
@@ -610,8 +611,9 @@ impl Renderer {
         points
             .par_iter()
             .map(|&[x, y]| {
-                let (dx, dy) = frame.offset_at(x as f64, y as f64);
-                let escape = orbit.escape::<TRACK_DERIVATIVE>(dx, dy, max_iterations);
+                let dc = frame.offset_at(x as f64, y as f64);
+                let escape =
+                    orbit.escape_in_units::<TRACK_DERIVATIVE>(dc, frame.unit, max_iterations);
                 frame.color(escape.as_ref()).0
             })
             .collect()
@@ -654,8 +656,9 @@ impl Renderer {
             .for_each(|(offset, row)| {
                 let dci = frame.offset_y(first_row as usize + offset);
                 for (x, out) in row.iter_mut().enumerate() {
+                    let dc = (frame.offset_x(x), dci);
                     let escape =
-                        orbit.escape::<TRACK_DERIVATIVE>(frame.offset_x(x), dci, max_iterations);
+                        orbit.escape_in_units::<TRACK_DERIVATIVE>(dc, frame.unit, max_iterations);
                     *out = pixel(escape.as_ref());
                 }
             });
@@ -726,8 +729,13 @@ impl Renderer {
         &self.opts
     }
 
+    /// In units of 2 to the power of [`Self::unit`].
     pub(crate) fn pixel_size(&self) -> f64 {
         self.frame.pixel_size
+    }
+
+    pub(crate) fn unit(&self) -> i32 {
+        self.frame.unit
     }
 }
 
@@ -743,6 +751,8 @@ struct Frame {
     center_x: f64,
     center_y: f64,
     pixel_size: f64,
+    /// Offsets, `pixel_size` and gradients are in units of 2 to the power of this
+    unit: i32,
     bands: ColorBands,
     drawn_bands: ColorBands,
     palette: Palette,
@@ -760,12 +770,14 @@ impl Frame {
             scale: zoom_band_scale(view.zoom),
             phase: 0.0,
         };
+        let unit = unit_exponent(view.zoom);
         Self {
             left: opts.width as f64 / 2.0,
             top: opts.height as f64 / 2.0,
             center_x: view.center_x.to_f64(),
             center_y: view.center_y.to_f64(),
-            pixel_size: view.width().to_f64() / opts.width as f64,
+            pixel_size: (view.width() * Scaled::pow2(-unit)).to_f64() / opts.width as f64,
+            unit,
             bands,
             drawn_bands: opts.drawn_bands(bands),
             palette: opts.palette,
@@ -779,8 +791,9 @@ impl Frame {
 
     fn measure_from(&mut self, orbit: &ReferenceOrbit, view: &Viewport) {
         let (dx, dy) = orbit.offset_of(view);
-        self.left -= dx / self.pixel_size;
-        self.top -= dy / self.pixel_size;
+        let in_units = |offset: Scaled| (offset * Scaled::pow2(-self.unit)).to_f64();
+        self.left -= in_units(dx) / self.pixel_size;
+        self.top -= in_units(dy) / self.pixel_size;
     }
 
     fn offset_x(&self, x: usize) -> f64 {
@@ -1327,7 +1340,12 @@ mod tests {
         assert_eq!(zoomed.zoom, 32.0.into());
         assert_eq!(zoomed.center_x.to_string(), "-0.4125");
         assert_eq!(zoomed.center_y.to_string(), "0.075");
-        assert_eq!(view.zoom_at(0.0, 0.0, 1e300).zoom, MAX_ZOOM);
+        assert_eq!(MAX_ZOOM.to_string(), "1e1000");
+        let deep = view.zoom_at(0.0, 0.0, 1e300).zoom_at(0.0, 0.0, 1e300);
+        assert_eq!(
+            deep.zoom_at(0.0, 0.0, 1e300).zoom_at(0.0, 0.0, 1e300).zoom,
+            MAX_ZOOM
+        );
     }
 
     #[test]
@@ -1580,6 +1598,7 @@ mod tests {
             orbit.reach(),
             full.max_iterations,
             orbit.points_within(full.max_iterations).to_vec(),
+            orbit.tiny_points_within(full.max_iterations).to_vec(),
         );
         let handed = Renderer::with_orbit(&view, &full, orbit);
         let renderer = Renderer::with_bands(&view, &full, Some(&handed), original.color_bands());

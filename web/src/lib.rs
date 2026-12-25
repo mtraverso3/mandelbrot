@@ -4,7 +4,7 @@ mod supersample;
 
 use mandelbrot::{
     ColorBands, Coordinate, Formula, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette,
-    ReferenceOrbit, RenderOptions, Renderer, Shading, Viewport, Zoom, parse_color,
+    ReferenceOrbit, RenderOptions, Renderer, Shading, TinyPoint, Viewport, Zoom, parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -181,6 +181,14 @@ pub fn last_orbit() -> js_sys::Array {
             parts.push(&y.to_string().into());
             parts.push(&orbit.frac_bits().into());
             parts.push(&orbit.reach().into());
+            let tiny: Vec<f64> = orbit
+                .tiny_points_within(renderer.max_iterations())
+                .iter()
+                .flat_map(|&TinyPoint { index, x, y }| {
+                    [index as f64, x.0, x.1 as f64, y.0, y.1 as f64]
+                })
+                .collect();
+            parts.push(&js_sys::Float64Array::from(&tiny[..]).into());
             parts.push(&js_sys::Float64Array::from(&points[..]).into());
         }
         parts
@@ -210,6 +218,7 @@ pub fn share_orbit(
     orbit_y: &str,
     frac_bits: u32,
     reach: f64,
+    tiny: &[f64],
     points: &js_sys::Float64Array,
 ) -> Result<(), JsError> {
     let view = view.0;
@@ -223,6 +232,15 @@ pub fn share_orbit(
     // and its points are never held twice
     LAST.set(None);
     let points = copy_points(points);
+    let (tiny, _) = tiny.as_chunks::<5>();
+    let tiny = tiny
+        .iter()
+        .map(|&[index, x, x_exponent, y, y_exponent]| TinyPoint {
+            index: index as usize,
+            x: (x, x_exponent as i32),
+            y: (y, y_exponent as i32),
+        });
+    let tiny = tiny.collect();
     let orbit = ReferenceOrbit::from_points(
         view.formula,
         (orbit_x.parse()?, orbit_y.parse()?),
@@ -230,6 +248,7 @@ pub fn share_orbit(
         reach,
         opts.max_iterations,
         points,
+        tiny,
     );
     LAST.set(Some(Renderer::with_orbit(&view, &opts, orbit)));
     Ok(())

@@ -9,7 +9,8 @@ const CYCLE_CHECK_START: u32 = 16u;
 // Larger than any orbit point, so no state matches before the first checkpoint
 const NO_CHECKPOINT: f32 = 1e30;
 // As on the CPU: the product of 2z along an orbit only shrinks this far inside the set, and
-// is capped around 1e100 so a contraction late in the orbit still shows
+// is capped so a contraction late in the orbit still shows. Orbits that repeat within the view
+// shrink by up to its size each time, so the cap has to be past that.
 const INTERIOR_CONTRACTION: f32 = 1e-6;
 const CONTRACTION_CAP_EXPONENT: i32 = 332;
 // Packed escapes hold distances from 1/256 to 256 pixels
@@ -181,7 +182,7 @@ fn contract(state: ptr<function, State>, slope: Linear, slope_exponent: i32) -> 
     let contraction = scaled(product, -shift);
     let exponent = (*state).contraction_exponent + slope_exponent + shift;
     (*state).contraction = contraction;
-    (*state).contraction_exponent = min(exponent, CONTRACTION_CAP_EXPONENT);
+    (*state).contraction_exponent = min(exponent, max(CONTRACTION_CAP_EXPONENT, 64 - params.pixel_exponent));
     return exponent < -40
         || (exponent < 1 && ldexp(entries_length(contraction), exponent) < INTERIOR_CONTRACTION);
 }

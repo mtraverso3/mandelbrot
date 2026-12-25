@@ -4,6 +4,7 @@
 //! only with real 2x2 matrices in place of complex derivatives.
 
 use crate::bla::Tabled;
+use crate::scaled::Scaled;
 use num_bigint::BigInt;
 use num_traits::Signed;
 use std::fmt::{self, Display};
@@ -122,6 +123,21 @@ impl Fold {
             before * change
         } else {
             after * (2.0 * value + change)
+        }
+    }
+
+    /// [`Self::change`] for numbers past the range of f64.
+    fn change_scaled(self, value: Scaled, change: Scaled) -> Scaled {
+        let slope = |value: Scaled| match self {
+            Self::Abs if value < Scaled::ZERO => -1.0,
+            Self::Abs => 1.0,
+            _ => self.slope(1.0),
+        };
+        let (before, after) = (slope(value), slope(value + change));
+        if before == after {
+            Scaled::from(before) * change
+        } else {
+            Scaled::from(after) * (value + value + change)
         }
     }
 
@@ -318,6 +334,19 @@ pub(crate) trait Map: Copy + Send + Sync {
         (
             Self::REAL.change(square.0, change.0),
             Self::IMAGINARY.change(square.1, change.1),
+        )
+    }
+
+    /// [`Self::step`] for numbers past the range of f64.
+    fn step_scaled((x, y): (Scaled, Scaled), (dx, dy): (Scaled, Scaled)) -> (Scaled, Scaled) {
+        let twice = |value: Scaled| value + value;
+        let change = (
+            twice(x * dx - y * dy) + (dx * dx - dy * dy),
+            twice(x * dy + y * dx + dx * dy),
+        );
+        (
+            Self::REAL.change_scaled((x - y) * (x + y), change.0),
+            Self::IMAGINARY.change_scaled(twice(x * y), change.1),
         )
     }
 }

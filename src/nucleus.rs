@@ -5,7 +5,7 @@
 //! first contains 0, and Newton's method then leads from the disc's center to the nucleus.
 
 use crate::perturbation::fixed_to_f64;
-use crate::render::{ESCAPE_RADIUS_SQR, MAX_AUTO_ITERATIONS, MAX_ZOOM};
+use crate::render::{ESCAPE_RADIUS_SQR, MAX_AUTO_ITERATIONS};
 use crate::{Formula, ReferenceOrbit, Scaled, Viewport, Zoom};
 use num_bigint::BigInt;
 use rayon::prelude::*;
@@ -24,6 +24,8 @@ const WIDEN: f64 = 4.0;
 const WIDEST_ZOOM: Zoom = Zoom::from_f64(1.0 / 16.0);
 /// Minibrots take many times their period to show, which limits those worth finding.
 const MAX_PERIOD: usize = MAX_AUTO_ITERATIONS / 16;
+/// The search is done in f64, whose range ends at not much more than this.
+const DEEPEST_ZOOM: Zoom = Zoom::from_f64(1e250);
 const MAX_NEWTON_STEPS: usize = 40;
 /// Newton's method stops when its steps are shorter than this fraction of the view's width.
 const CONVERGED: f64 = 1e-14;
@@ -289,7 +291,7 @@ fn nucleus_in_view(view: &Viewport, aspect: f64, max_period: usize) -> Option<Nu
             x.abs() <= width / 2.0
                 && y.abs() <= height / 2.0
                 && size <= LARGEST * width
-                && framed_zoom(size, aspect) <= MAX_ZOOM
+                && framed_zoom(size, aspect) <= DEEPEST_ZOOM
         })
         .max_by(|a, b| {
             prominence(a)
@@ -357,7 +359,7 @@ fn resolve(view: &Viewport, aspect: f64, nucleus: &Nucleus) -> Minibrot {
 /// smaller than it, with larger ones counting as nearer. Periods go up to `max_iterations`. Only for the Mandelbrot set.
 pub fn find_minibrot(view: &Viewport, aspect: f64, max_iterations: usize) -> Option<Minibrot> {
     // The search relies on complex derivatives
-    if view.formula != Formula::Mandelbrot {
+    if view.formula != Formula::Mandelbrot || view.zoom > DEEPEST_ZOOM {
         return None;
     }
     let max_period = max_iterations.clamp(1, MAX_PERIOD);
@@ -433,7 +435,7 @@ mod tests {
     fn finds_minibrots_from_every_preset() {
         for (name, ..) in PRESETS {
             let view = preset(name).unwrap();
-            if view.formula != Formula::Mandelbrot {
+            if view.formula != Formula::Mandelbrot || view.zoom > DEEPEST_ZOOM {
                 assert_eq!(find_minibrot(&view, 0.75, 1500), None);
                 continue;
             }
