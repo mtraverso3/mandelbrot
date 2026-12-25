@@ -82,7 +82,7 @@ export function showAutoZoom(active) {
     $('autozoom').setAttribute('aria-pressed', String(active));
 }
 
-const FOUND_NOTHING_MS = 2000;
+const NOTE_MS = 2000;
 
 /** Shows whether a search for a minibrot is `'running'`, `'done'` or found `'nothing'`. */
 export function showSearch(state) {
@@ -90,7 +90,14 @@ export function showSearch(state) {
     const labels = { running: 'Searching…', done: 'Find a minibrot', nothing: 'No minibrot nearby' };
     button.disabled = state !== 'done';
     button.textContent = labels[state];
-    if (state === 'nothing') setTimeout(() => showSearch('done'), FOUND_NOTHING_MS);
+    if (state === 'nothing') setTimeout(() => showSearch('done'), NOTE_MS);
+}
+
+export function showCopied() {
+    $('copy-link').textContent = 'Copied';
+    setTimeout(() => {
+        $('copy-link').textContent = 'Copy link';
+    }, NOTE_MS);
 }
 
 export function updateExportScales({ width, height }) {
@@ -113,7 +120,7 @@ function setPanelCollapsed(collapsed) {
 /**
  * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
  * `goToPreset()`, `zoomOut()`, `render()`, `resize()`, `exportImage(scale)`,
- * `toggleAutoZoom()`, `findMinibrot()`, and what `setupColorControls` takes.
+ * `toggleAutoZoom()`, `findMinibrot()`, `copyLink()`, and what `setupColorControls` takes.
  */
 export function setupControls(state, host) {
     const presetSelect = $('preset');
@@ -169,6 +176,7 @@ export function setupControls(state, host) {
     $('zoom-out').addEventListener('click', () => host.zoomOut());
     $('reset').addEventListener('click', () => host.goToPreset());
     $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
+    $('copy-link').addEventListener('click', () => host.copyLink());
     $('find-minibrot').addEventListener('click', () => host.findMinibrot());
     $('autozoom').addEventListener('click', () => host.toggleAutoZoom());
 

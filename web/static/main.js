@@ -7,6 +7,7 @@ import { findMinibrot as searchMinibrot } from './finder.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
 import { createMotion } from './motion.js';
 import * as panel from './panel.js';
+import { setupPlaces } from './places.js';
 import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
 import * as url from './url.js';
@@ -245,7 +246,8 @@ function zoomOut() {
     navigate(zoomAt(state.view, canvas, canvas.width / 2, canvas.height / 2, 1 / CLICK_ZOOM));
 }
 
-window.addEventListener('popstate', () => {
+// Shows what the page's link says
+function showLink() {
     url.cancelUrlUpdate();
     stopAutoZoom();
     motion.stop();
@@ -256,7 +258,23 @@ window.addEventListener('popstate', () => {
     screen.reproject(from, state.view);
     updateControls();
     render();
-});
+}
+
+window.addEventListener('popstate', showLink);
+
+function openPlace(hash) {
+    history.pushState(null, '', hash);
+    showLink();
+}
+
+async function copyLink() {
+    try {
+        await navigator.clipboard.writeText(new URL(url.hash(state), location.href).href);
+        panel.showCopied();
+    } catch (error) {
+        panel.showError(`Could not copy the link: ${error.message}`);
+    }
+}
 
 function setupResize() {
     let resizeTimer;
@@ -277,10 +295,11 @@ async function main() {
     history.replaceState(null, '', url.hash(state));
 
     panel.setupControls(state, {
-        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot,
+        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot, copyLink,
         setColors, setDensity, setCycling,
         exportImage: renderer.exportImage,
     });
+    setupPlaces(state, canvas, openPlace);
     setupResize();
     setupInput(canvas, {
         view: () => state.view,
