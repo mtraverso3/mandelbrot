@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798181729474,
+  "lastUpdate": 1798188032398,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -2990,6 +2990,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.06",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 52.54 ms, max 56.19 ms, 19 samples; AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "1fbdc656b5b79b9afc5bff3410e73c857ed077da",
+          "message": "Set up each view once instead of in every worker\n\nChoosing color bands means probing a view's points, and deep views need a\nreference orbit; both were computed again by every CPU worker, and again\nafter choosing iterations.\n\n- One CPU worker now sets a view up, and the others take over its bands\n  and the points of its orbit.\n- Choosing iterations extends one orbit instead of restarting it at each\n  limit, and the render reuses the last orbit and probe.\n- The GPU viewer probes for bands on the GPU, sharing the probe and orbit\n  between choosing iterations, the preview, full render and refinement.\n\nBands now always come from the full render's points. The preview's could\nbe picked up instead before, so some sizes got slightly different colors\nthan a direct render.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUzLoYXTf8eStK4hBvV",
+          "timestamp": "2026-12-25T00:38:00-08:00",
+          "tree_id": "59886fdef5c341e9357f0bedf76f45f341b96a4e",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/1fbdc656b5b79b9afc5bff3410e73c857ed077da"
+        },
+        "date": 1798188031524,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 51.34,
+            "range": "± 4.95",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 50.58 ms, max 65.51 ms, 19 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 33.82,
+            "range": "± 0.7",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 33.49 ms, max 35.58 ms, 30 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 754.77,
+            "range": "± 33.2",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 751.79 ms, max 838.00 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 481.36,
+            "range": "± 1.45",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 478.90 ms, max 482.66 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 700.57,
+            "range": "± 2.84",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 698.52 ms, max 706.24 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 481.07,
+            "range": "± 4.53",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 477.19 ms, max 488.49 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 120.61,
+            "range": "± 0.18",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 120.49 ms, max 121.11 ms, 9 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 647.26,
+            "range": "± 2.73",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 646.13 ms, max 652.40 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 454.49,
+            "range": "± 2.9",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 452.30 ms, max 459.25 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 109.2,
+            "range": "± 1.98",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 107.39 ms, max 114.11 ms, 10 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.86,
+            "range": "± 2.63",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.39 ms, max 57.84 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 84.4,
+            "range": "± 1.2",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 83.03 ms, max 87.36 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 25.29,
+            "range": "± 0.61",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 23.88 ms, max 26.28 ms, 40 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 140.18,
+            "range": "± 1.95",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 139.17 ms, max 144.98 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
