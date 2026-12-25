@@ -508,12 +508,12 @@ export function createRenderer(state, screen, host) {
     }
 
     function finishExport() {
-        const { target, interrupted } = job;
+        const { view, target, interrupted } = job;
         target.toBlob((blob) => {
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
-            const name = [state.view.x, state.view.y].map((c) => shorten(c, 12)).join('_');
-            link.download = `mandelbrot_${name}_${formatZoom(state.view.zoom)}_${target.width}x${target.height}.png`;
+            const name = [view.x, view.y].map((c) => shorten(c, 12)).join('_');
+            link.download = `mandelbrot_${name}_${formatZoom(view.zoom)}_${target.width}x${target.height}.png`;
             link.click();
             URL.revokeObjectURL(link.href);
         }, 'image/png');
