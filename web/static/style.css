@@ -53,6 +53,7 @@ html, body {
 
 #panel header {
     display: flex;
+    gap: 6px;
     align-items: center;
     justify-content: space-between;
     padding: 10px 12px;
@@ -65,6 +66,7 @@ html, body {
 }
 
 #panel h1 {
+    flex: 1;
     margin: 0;
     font-size: 15px;
     font-weight: 600;
@@ -76,7 +78,7 @@ html, body {
     padding: 0 12px 12px;
 }
 
-#panel.collapsed #panel-body {
+#panel.collapsed #toggle-help, #panel.collapsed #panel-body {
     display: none;
 }
 
@@ -137,7 +139,7 @@ button:disabled {
     cursor: default;
 }
 
-#toggle-panel {
+#toggle-help, #toggle-panel {
     padding: 0 8px;
     line-height: 20px;
 }
@@ -146,6 +148,10 @@ button:disabled {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 6px;
+}
+
+.row.video {
+    grid-template-columns: 1fr 1fr auto;
 }
 
 .row.even {
@@ -180,6 +186,15 @@ details {
     padding-top: 8px;
 }
 
+details details {
+    border: 0;
+    padding: 0;
+}
+
+details details .section {
+    padding-left: 12px;
+}
+
 summary {
     cursor: pointer;
     color: var(--muted);
@@ -191,7 +206,7 @@ summary:hover {
     color: var(--text);
 }
 
-details[open] summary {
+details[open] > summary {
     margin-bottom: 8px;
 }
 
@@ -200,8 +215,14 @@ details[open] summary {
     gap: 10px;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 #places-list {
     display: grid;
+    max-height: 184px;
+    overflow-y: auto;
     gap: 6px;
     margin: 0;
     padding: 0;

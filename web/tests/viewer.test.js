@@ -136,7 +136,10 @@ for (const gpu of [false, true]) {
             const page = await viewer.open('#c=000000-ffffff&s=flat');
             await page.setViewportSize({ width: 320, height: 420 });
             await page.click('#toggle-panel');
-            await page.click('#colors summary');
+            await page.click('#colors > summary');
+            await page.click('#palette-editor summary');
+            // The panel scrolls to what was opened
+            await page.waitForTimeout(100);
             const { x, y, width } = await page.locator('#gradient').boundingBox();
             const palette = async () => {
                 await page.waitForTimeout(600);
@@ -244,7 +247,7 @@ for (const gpu of [false, true]) {
             assert.equal(page.url(), url);
             await page.click('#places-list [title^=Remove]');
             assert.equal(await page.locator('#places-list li').count(), 0);
-            assert.ok(await page.isVisible('#places-empty'));
+            assert.ok(await page.isHidden('#places-list'));
             assert.deepEqual(page.errors, []);
         });
 
