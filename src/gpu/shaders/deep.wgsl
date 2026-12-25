@@ -65,7 +65,7 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
         level = deep_skip_level(state.m, delta, params.max_iterations - state.n);
     }
     if level >= 0 {
-        let range = bla_levels[level];
+        let range = params.skips[level];
         let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
         next = fx_add(fx_mul(skip.a_mantissa, skip.a_exponent, delta), fx_mul(skip.b_mantissa, skip.b_exponent, dc));
         if DETECT_INTERIOR && contract(&state, skip.a_mantissa, skip.a_exponent) {
@@ -135,7 +135,7 @@ fn deep_skip_level(m: u32, delta: Fx, budget: u32) -> i32 {
     let aligned = min(countTrailingZeros(index), params.bla_levels - 1u);
     var found = -1;
     for (var level = 1u; level <= aligned; level++) {
-        let range = bla_levels[level];
+        let range = params.skips[level];
         let j = index >> level;
         if j >= range.y || (1u << level) > budget {
             break;

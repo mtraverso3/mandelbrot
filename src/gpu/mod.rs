@@ -11,7 +11,7 @@ use crate::ReferenceOrbit;
 use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
 };
-use buffers::{Buffers, Needs, Params, Sample};
+use buffers::{Buffers, MAX_PASSES, Needs, Params, SLICE_STRIDE, Sample, Slice};
 #[cfg(target_arch = "wasm32")]
 pub use paint::GpuCanvas;
 use std::fmt;
@@ -32,18 +32,39 @@ const SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
 );
 
-/// How a render is split up, so buffers stay small and each dispatch stays well within the
+/// How a render is split up, so buffers stay small and each submission stays well within the
 /// time the OS allows before it resets the GPU.
 #[derive(Clone, Copy)]
 struct Chunking {
     band_pixels: usize,
+    /// Steps on every pixel in a submission
     slice_steps: u32,
+}
+
+/// Up to this many times more steps go into a submission as pixels finish.
+const MAX_SPEEDUP: u32 = 4;
+
+impl Chunking {
+    /// The steps of each pass in a band's first submission. Most pixels finish early, so the
+    /// first passes are short.
+    fn first_passes(self) -> [u32; MAX_PASSES] {
+        [16, 16, 8, 4, 2].map(|share| (self.slice_steps / share).max(1))
+    }
+
+    /// The same for a later one, with `unfinished` of the band's `pixels` left.
+    fn later_passes(self, pixels: u32, unfinished: u32) -> [u32; 4] {
+        let speedup = (pixels / unfinished).clamp(1, MAX_SPEEDUP);
+        [(self.slice_steps / 4).max(1).saturating_mul(speedup); 4]
+    }
 }
 
 const CHUNKING: Chunking = Chunking {
     band_pixels: 1 << 20,
     slice_steps: 4096,
 };
+/// Of `slice` in the shader.
+const SLICE_BINDING: usize = 3;
+/// A multiple of the workgroup size.
 const POINT_ROW: usize = 1024;
 const RGBA_SIZE: usize = 4;
 
@@ -205,12 +226,13 @@ impl GpuRenderer {
             wgpu::BufferBindingType::Uniform,
             storage(true),
             storage(true),
-            storage(true),
+            wgpu::BufferBindingType::Uniform,
             storage(false),
             storage(false),
             storage(false),
             storage(false),
             storage(true),
+            storage(false),
         ];
         let entries: Vec<_> = types
             .into_iter()
@@ -220,7 +242,7 @@ impl GpuRenderer {
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
                     ty,
-                    has_dynamic_offset: false,
+                    has_dynamic_offset: binding == SLICE_BINDING,
                     min_binding_size: None,
                 },
                 count: None,
@@ -526,7 +548,7 @@ impl GpuRenderer {
         }
         let variant = Variant::new(renderer);
         let (iterate, buffers, mut params) = self
-            .prepare(renderer, variant, CHUNKING, Output::Rgba, capacity)
+            .prepare(renderer, variant, Output::Rgba, capacity)
             .await?;
         params.use_points = 1;
         params.width = POINT_ROW as u32;
@@ -545,7 +567,14 @@ impl GpuRenderer {
             self.queue
                 .write_buffer(&buffers.targets.points, 0, bytemuck::cast_slice(&band));
             let finished = self
-                .band(iterate, &buffers, params, Output::Rgba, &cancelled)
+                .band(
+                    iterate,
+                    &buffers,
+                    &params,
+                    CHUNKING,
+                    Output::Rgba,
+                    &cancelled,
+                )
                 .await?;
             if !finished {
                 break false;
@@ -603,7 +632,7 @@ impl GpuRenderer {
         }
         let band_rows = (chunking.band_pixels / width).clamp(1, height);
         let (iterate, buffers, mut params) = self
-            .prepare(renderer, variant, chunking, output, band_rows * width)
+            .prepare(renderer, variant, output, band_rows * width)
             .await?;
 
         let mut finished = true;
@@ -611,7 +640,7 @@ impl GpuRenderer {
             params.first_row = first_row as u32;
             params.rows = band_rows.min(height - first_row) as u32;
             finished = self
-                .band(iterate, &buffers, params, output, cancelled)
+                .band(iterate, &buffers, &params, chunking, output, cancelled)
                 .await?;
             if !finished {
                 break;
@@ -626,7 +655,6 @@ impl GpuRenderer {
         &self,
         renderer: &Renderer,
         variant: Variant,
-        chunking: Chunking,
         output: Output,
         pixels: usize,
     ) -> Result<(&wgpu::ComputePipeline, Buffers, Params), GpuError> {
@@ -657,7 +685,7 @@ impl GpuRenderer {
                 buffers
             }
         };
-        let params = Params::new(renderer, &needs.orbit, chunking.slice_steps, output);
+        let params = Params::new(renderer, &buffers, output);
         Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
@@ -667,67 +695,101 @@ impl GpuRenderer {
         &self,
         iterate: &wgpu::ComputePipeline,
         buffers: &Buffers,
-        mut params: Params,
+        params: &Params,
+        chunking: Chunking,
         output: Output,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<bool, GpuError> {
-        params.first_slice = 1;
-        loop {
+        self.queue
+            .write_buffer(&buffers.targets.params, 0, bytemuck::bytes_of(params));
+        let pixels = params.width * params.rows;
+        let mut unfinished = pixels;
+        let mut done = 0;
+        while unfinished > 0 {
             if cancelled() {
                 return Ok(false);
             }
-            if self.slice(iterate, buffers, &params, output).await? == 0 {
-                return Ok(true);
-            }
-            params.first_slice = 0;
+            let passes: &[u32] = if done == 0 {
+                &chunking.first_passes()
+            } else {
+                &chunking.later_passes(pixels, unfinished)
+            };
+            unfinished = self
+                .submit(iterate, buffers, params, done, passes, output)
+                .await?;
+            done += passes.len();
         }
+        Ok(true)
     }
 
-    /// Runs up to `slice_steps` steps on every unfinished pixel of the band, returning how
-    /// many pixels are still unfinished. The output is colored and copied out every time, so
-    /// the last slice needs no further round trip to the GPU.
-    async fn slice(
+    /// Runs passes of up to so many `steps` each on every unfinished pixel of the band, after
+    /// the `done` ones before, returning how many pixels are still unfinished. The output is
+    /// colored and copied out every time, so the last submission needs no further round trip to
+    /// the GPU.
+    async fn submit(
         &self,
         iterate: &wgpu::ComputePipeline,
         buffers: &Buffers,
         params: &Params,
+        done: usize,
+        steps: &[u32],
         output: Output,
     ) -> Result<u32, GpuError> {
+        let targets = &buffers.targets;
+        let mut slices: Vec<_> = steps
+            .iter()
+            .map(|&steps| Slice::new(steps, false))
+            .collect();
+        slices[0] = Slice::new(steps[0], done == 0);
         self.queue
-            .write_buffer(&buffers.targets.params, 0, bytemuck::bytes_of(params));
+            .write_buffer(&targets.slices, 0, bytemuck::cast_slice(&slices));
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.clear_buffer(&buffers.targets.unfinished, 0, None);
         let workgroups = (
             params.width.div_ceil(WORKGROUP_SIZE),
             params.rows.div_ceil(WORKGROUP_SIZE),
         );
-        let mut passes = vec![iterate];
-        if output != Output::Samples {
-            passes.push(&self.color);
-        }
-        for pipeline in passes {
+        for i in 0..steps.len() {
+            let turn = (done + i) % 2;
+            let every_pixel = done + i == 0;
+            if !every_pixel {
+                // The workgroup count follows the pixel count
+                let before = &targets.unfinished[1 - turn];
+                encoder.copy_buffer_to_buffer(before, 4, &targets.dispatch, 0, 4);
+            }
+            encoder.clear_buffer(&targets.unfinished[turn], 0, Some(8));
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &buffers.bind_group, &[]);
+            pass.set_pipeline(iterate);
+            let offset = (i * SLICE_STRIDE) as u32;
+            pass.set_bind_group(0, &buffers.bind_groups[turn], &[offset]);
+            if every_pixel {
+                pass.dispatch_workgroups(workgroups.0, workgroups.1, 1);
+            } else {
+                pass.dispatch_workgroups_indirect(&targets.dispatch, 0);
+            }
+        }
+        if output != Output::Samples {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.color);
+            pass.set_bind_group(0, &buffers.bind_groups[0], &[0]);
             pass.dispatch_workgroups(workgroups.0, workgroups.1, 1);
         }
         let source = match output {
-            Output::Samples => &buffers.targets.samples,
-            _ => &buffers.targets.pixels,
+            Output::Samples => &targets.samples,
+            _ => &targets.pixels,
         };
         let size = (params.rows * params.width) as u64 * output.size() as u64;
         encoder.copy_buffer_to_buffer(
-            &buffers.targets.unfinished,
+            &targets.unfinished[(done + steps.len() - 1) % 2],
             0,
-            &buffers.targets.unfinished_readback,
+            &targets.unfinished_readback,
             0,
             4,
         );
         if size > 0 {
-            encoder.copy_buffer_to_buffer(source, 0, &buffers.targets.readback, 0, size);
+            encoder.copy_buffer_to_buffer(source, 0, &targets.readback, 0, size);
         }
         self.queue.submit([encoder.finish()]);
-        self.read(&buffers.targets.unfinished_readback, 4, |bytes| {
+        self.read(&targets.unfinished_readback, 4, |bytes| {
             bytemuck::pod_read_unaligned(bytes)
         })
         .await

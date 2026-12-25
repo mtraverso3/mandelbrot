@@ -9,8 +9,6 @@ struct Params {
     pixel_size: f32,
     left: f32,
     top: f32,
-    slice_steps: u32,
-    first_slice: u32,
     bla_levels: u32,
     max_skip_radius_sqr: f32,
     check_bulbs: u32,
@@ -36,6 +34,22 @@ struct Params {
     outline: vec4<f32>,
     // Each stop's color, then its position in the cycle
     palette: array<vec4<f32>, 32>,
+    // (offset into bla, length) of each level; level k advances 2^k iterations
+    skips: array<vec4<u32>, 32>,
+}
+
+/// One iterate pass of a render.
+struct Slice {
+    steps: u32,
+    first: u32,
+}
+
+/// The pixels a pass left unfinished, one after the other.
+struct Unfinished {
+    count: atomic<u32>,
+    // Enough to take on all of them
+    workgroups: atomic<u32>,
+    pixels: array<u32>,
 }
 
 // Past f32 range, values are also kept as mantissa * 2^exponent
@@ -87,14 +101,15 @@ const UNDECIDED: u32 = 0xfffffffeu;
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> orbit: array<OrbitPoint>;
 @group(0) @binding(2) var<storage, read> bla: array<Step>;
-// (offset into bla, length) of each level; level k advances 2^k iterations
-@group(0) @binding(3) var<storage, read> bla_levels: array<vec2<u32>>;
+@group(0) @binding(3) var<uniform> slice: Slice;
 @group(0) @binding(4) var<storage, read_write> states: array<State>;
 @group(0) @binding(5) var<storage, read_write> samples: array<Sample>;
-@group(0) @binding(6) var<storage, read_write> unfinished: atomic<u32>;
+// Left by the pass before, and by this one
+@group(0) @binding(6) var<storage, read_write> unfinished: Unfinished;
 // RGBA8 of every pixel, then their packed escapes in pairs if params.pack_escapes is set
 @group(0) @binding(7) var<storage, read_write> pixels: array<u32>;
 @group(0) @binding(8) var<storage, read> points: array<vec2<f32>>;
+@group(0) @binding(9) var<storage, read_write> left_over: Unfinished;
 
 fn mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
     return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
