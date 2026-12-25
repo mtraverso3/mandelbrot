@@ -60,6 +60,30 @@ for (const gpu of [false, true]) {
             await assertDraws(page);
         });
 
+        test('updates the URL sparingly while scrolling', async () => {
+            const page = await viewer.open('');
+            const updates = await page.evaluate(async () => {
+                let count = 0;
+                for (const name of ['pushState', 'replaceState']) {
+                    const original = history[name];
+                    history[name] = (...args) => {
+                        count++;
+                        original.apply(history, args);
+                    };
+                }
+                const init = { deltaY: -5, clientX: 90, clientY: 60, cancelable: true };
+                for (let i = 0; i < 60; i++) {
+                    document.querySelector('#view').dispatchEvent(new WheelEvent('wheel', init));
+                    await new Promise(requestAnimationFrame);
+                }
+                return count;
+            });
+            assert.ok(updates <= 5, `${updates} updates`);
+            await page.waitForTimeout(600);
+            const zoom = Number(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'));
+            assert.ok(Math.abs(zoom - 1.0025 ** 300) < 1e-6, `zoom ${zoom}`);
+        });
+
         test('zooms and pans', async () => {
             const page = await viewer.open('#p=seahorse-spiral');
             const start = await pixels(page);
