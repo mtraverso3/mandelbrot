@@ -255,6 +255,27 @@ fn close_to_exact_past_f32_range() {
     }
 }
 
+/// Around a minibrot, offsets grow large and then shrink back past f32 range each period.
+#[test]
+fn close_to_exact_around_deep_minibrots() {
+    let reported = Viewport {
+        center_x: "-0.08838737776273218893028400962618056135738284475"
+            .parse()
+            .unwrap(),
+        center_y: "0.654575735382384482097983996380796959871583151918"
+            .parse()
+            .unwrap(),
+        zoom: 5.719660313152768e37,
+    };
+    // Its texture is chaotic, but the minibrot's shape is not
+    assert_close_to_exact(reported, 96000, 0.7);
+    // Each lies about twice as deep as the view it is found in
+    for zoom in [1e8, 1e11, 1e14, 1e20, 1e50] {
+        let minibrot = crate::find_minibrot(&misiurewicz_i(zoom), 0.75, 24000).unwrap();
+        assert_close_to_exact(minibrot.view, 24000, 0.05);
+    }
+}
+
 #[test]
 fn deep_path_close_to_exact_at_shallow_zoom() {
     assert_deep_close_to_exact(preset("mandelbrot").unwrap(), 1500, 0.01);
