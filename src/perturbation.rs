@@ -3,8 +3,18 @@ use crate::render::{BASE_VIEW_WIDTH, CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escap
 use crate::{Coordinate, Viewport};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use std::sync::Arc;
 
 const GUARD_BITS: u32 = 96;
+/// Zooming into a view uses up its orbit's guard bits, down to this many.
+const MIN_GUARD_BITS: u32 = 64;
+/// How far from a view's center its reference may lie, in view widths. Further out, pixels skip
+/// so much less that a new orbit pays for itself.
+const MAX_SHIFT: f64 = 0.5;
+/// How much further than the view needs an orbit's table reaches once the view has moved, so
+/// it also serves the next moves. Tables of up to several times the reach skip just as much.
+const SPARE_REACH: f64 = 4.0;
+const MAX_SPARE_REACH: f64 = 16.0;
 const INTERIOR_CONTRACTION: f64 = 1e-6;
 const CONTRACTION_CAP: f64 = 1e100;
 
@@ -18,7 +28,8 @@ pub struct ReferenceOrbit {
     /// rounded points are known
     last: Option<(BigInt, BigInt)>,
     points: Vec<(f64, f64)>,
-    max_offset: f64,
+    /// The largest offset from the reference that `bla` is valid for
+    reach: f64,
     bla: bla::Table,
 }
 
@@ -26,8 +37,12 @@ fn max_offset(view: &Viewport, aspect: f64) -> f64 {
     BASE_VIEW_WIDTH / view.zoom * (1.0 + aspect) / 2.0
 }
 
+fn zoom_bits(zoom: f64) -> u32 {
+    zoom.log2().ceil().max(0.0) as u32
+}
+
 pub(crate) fn precision_bits(zoom: f64) -> u32 {
-    zoom.log2().ceil().max(0.0) as u32 + GUARD_BITS
+    zoom_bits(zoom) + GUARD_BITS
 }
 
 fn has_escaped(points: &[(f64, f64)]) -> bool {
@@ -39,35 +54,42 @@ impl ReferenceOrbit {
     pub fn compute(view: &Viewport, max_iterations: usize, aspect: f64) -> Self {
         let mut orbit = Self {
             last: Some((BigInt::ZERO, BigInt::ZERO)),
-            ..Self::from_points(view, 0, aspect, vec![(0.0, 0.0)])
+            ..Self::from_points(
+                (view.center_x.clone(), view.center_y.clone()),
+                precision_bits(view.zoom),
+                max_offset(view, aspect),
+                0,
+                vec![(0.0, 0.0)],
+            )
         };
         orbit.extend(max_iterations);
         orbit
     }
 
-    /// An orbit another [`ReferenceOrbit`] of the view computed, given its
-    /// [`points`](Self::points). It cannot be extended.
+    /// An orbit another [`ReferenceOrbit`] computed, given its [`center`](Self::center),
+    /// [`frac_bits`](Self::frac_bits), [`reach`](Self::reach) and
+    /// [`points_within`](Self::points_within) the limit. It cannot be extended.
     pub fn from_points(
-        view: &Viewport,
+        (center_x, center_y): (Coordinate, Coordinate),
+        frac_bits: u32,
+        reach: f64,
         max_iterations: usize,
-        aspect: f64,
         points: Vec<(f64, f64)>,
     ) -> Self {
-        let max_offset = max_offset(view, aspect);
         Self {
-            center_x: view.center_x.clone(),
-            center_y: view.center_y.clone(),
+            center_x,
+            center_y,
             max_iterations,
-            frac_bits: precision_bits(view.zoom),
+            frac_bits,
             last: None,
-            bla: bla::Table::new(&points, max_offset),
+            bla: bla::Table::new(&points, reach),
             points,
-            max_offset,
+            reach,
         }
     }
 
     /// The same orbit followed up to a higher iteration limit, if its exact state is known.
-    pub fn extended(&self, max_iterations: usize) -> Option<Self> {
+    fn extended(&self, max_iterations: usize) -> Option<Self> {
         self.last.as_ref()?;
         let mut orbit = self.clone();
         orbit.extend(max_iterations);
@@ -94,19 +116,69 @@ impl ReferenceOrbit {
                 .push((fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits)));
         }
         self.max_iterations = max_iterations;
-        self.bla.extend(&self.points, self.max_offset);
+        self.bla.extend(&self.points, self.reach);
     }
 
-    /// Whether this orbit serves `view`, once extended if it stops short of the limit.
-    pub fn covers(&self, view: &Viewport, aspect: f64) -> bool {
-        self.center_x == view.center_x
-            && self.center_y == view.center_y
-            && self.frac_bits >= precision_bits(view.zoom)
-            && self.max_offset >= max_offset(view, aspect)
+    /// The same orbit with a table for offsets up to `reach`.
+    fn reaching(&self, reach: f64) -> Self {
+        Self {
+            last: self.last.clone(),
+            ..Self::from_points(
+                (self.center_x.clone(), self.center_y.clone()),
+                self.frac_bits,
+                reach,
+                self.max_iterations,
+                self.points.clone(),
+            )
+        }
     }
 
-    pub fn max_iterations(&self) -> usize {
-        self.max_iterations
+    /// This orbit, extended or with another table if need be, unless `view` is too far from it
+    /// or too deep.
+    pub fn serving(
+        self: &Arc<Self>,
+        view: &Viewport,
+        max_iterations: usize,
+        aspect: f64,
+    ) -> Option<Arc<Self>> {
+        if self.frac_bits < zoom_bits(view.zoom) + MIN_GUARD_BITS {
+            return None;
+        }
+        let (dx, dy) = self.offset_of(view);
+        let shift = dx.hypot(dy);
+        if shift > MAX_SHIFT * BASE_VIEW_WIDTH / view.zoom {
+            return None;
+        }
+        let mut orbit = self.clone();
+        if orbit.max_iterations < max_iterations {
+            orbit = Arc::new(orbit.extended(max_iterations)?);
+        }
+        let needed = max_offset(view, aspect) + shift;
+        if !(needed..=needed * MAX_SPARE_REACH).contains(&orbit.reach) {
+            orbit = Arc::new(orbit.reaching(needed * SPARE_REACH));
+        }
+        Some(orbit)
+    }
+
+    /// The center of `view`, relative to the reference point.
+    pub(crate) fn offset_of(&self, view: &Viewport) -> (f64, f64) {
+        (
+            view.center_x.difference(&self.center_x),
+            view.center_y.difference(&self.center_y),
+        )
+    }
+
+    /// The reference point.
+    pub fn center(&self) -> (&Coordinate, &Coordinate) {
+        (&self.center_x, &self.center_y)
+    }
+
+    pub fn frac_bits(&self) -> u32 {
+        self.frac_bits
+    }
+
+    pub fn reach(&self) -> f64 {
+        self.reach
     }
 
     pub fn len(&self) -> usize {
@@ -117,8 +189,9 @@ impl ReferenceOrbit {
         self.points.is_empty()
     }
 
-    pub fn points(&self) -> &[(f64, f64)] {
-        &self.points
+    /// The points that renders with this iteration limit use.
+    pub fn points_within(&self, max_iterations: usize) -> &[(f64, f64)] {
+        &self.points[..self.points.len().min(max_iterations.saturating_add(1))]
     }
 
     #[cfg(feature = "gpu")]
@@ -430,24 +503,76 @@ mod tests {
         assert!(x * x + y * y > ESCAPE_RADIUS_SQR);
     }
 
+    fn seahorse(zoom: f64) -> Viewport {
+        Viewport {
+            center_x: "-1.24949889563508492587065068503213228909045011806661"
+                .parse()
+                .unwrap(),
+            center_y: "0.03033300303590165779311010118330780526875599532123"
+                .parse()
+                .unwrap(),
+            zoom,
+        }
+    }
+
     #[test]
-    fn covers_requires_same_center_and_coverage() {
-        let view = Viewport::from_f64(-0.1, 0.1, 1e12);
-        let orbit = ReferenceOrbit::compute(&view, 500, 1.0);
-        assert!(orbit.covers(&view, 1.0));
-        assert!(orbit.covers(&view, 0.5));
-        assert!(!orbit.covers(&view, 2.0));
-        let wider = Viewport {
-            zoom: 1e11,
-            ..view.clone()
+    fn serves_nearby_views_with_the_same_points() {
+        let view = seahorse(1e16);
+        let width = BASE_VIEW_WIDTH / view.zoom;
+        let orbit = Arc::new(ReferenceOrbit::compute(&view, 500, 1.0));
+        let serving = |view: &Viewport, aspect| orbit.serving(view, 500, aspect);
+
+        assert!(Arc::ptr_eq(&serving(&view, 1.0).unwrap(), &orbit));
+        assert!(Arc::ptr_eq(&serving(&view, 0.5).unwrap(), &orbit));
+        assert!(Arc::ptr_eq(
+            &orbit.serving(&view, 200, 1.0).unwrap(),
+            &orbit
+        ));
+
+        let moved = serving(&view.pan(width / 3.0, -width / 5.0), 1.0).unwrap();
+        assert_eq!(moved.points, orbit.points);
+        assert_eq!(moved.last, orbit.last);
+        assert!(moved.reach > orbit.reach);
+        let further = view.pan(-width / 3.0, width / 3.0);
+        assert!(Arc::ptr_eq(
+            &moved.serving(&further, 500, 1.0).unwrap(),
+            &moved
+        ));
+        let deeper = moved
+            .serving(&view.zoom_at(0.0, 0.0, 1e6), 500, 1.0)
+            .unwrap();
+        assert_eq!(deeper.points, orbit.points);
+        assert!(deeper.reach < orbit.reach);
+
+        assert!(serving(&view.pan(0.6 * width, 0.0), 1.0).is_none());
+        assert!(serving(&seahorse(1e40), 1.0).is_none());
+        assert!(serving(&view.zoom_at(width / 2.0, 0.0, 100.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn matches_exact_iteration_from_a_nearby_reference() {
+        let view = Viewport {
+            center_x: "0".parse().unwrap(),
+            center_y: "1".parse().unwrap(),
+            zoom: 1e30,
         };
-        assert!(!orbit.covers(&wider, 1.0));
-        let deeper = Viewport {
-            zoom: 1e40,
-            ..view.clone()
-        };
-        assert!(!orbit.covers(&deeper, 1.0));
-        assert!(!orbit.covers(&Viewport::from_f64(-0.1, 0.2, 1e12), 1.0));
+        let width = BASE_VIEW_WIDTH / view.zoom;
+        let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 1.0));
+        for moved in [
+            view.pan(width / 3.0, width / 5.0),
+            view.pan(-0.45 * width, 0.1 * width),
+            view.zoom_at(width / 5.0, 0.0, 2.5),
+        ] {
+            let orbit = orbit.serving(&moved, 3000, 1.0).unwrap();
+            let (dx, dy) = orbit.offset_of(&moved);
+            let pixel = BASE_VIEW_WIDTH / moved.zoom / 16.0;
+            for i in 0..256 {
+                let x = (i % 16) as f64 * pixel - 8.0 * pixel;
+                let y = (i / 16) as f64 * pixel - 8.0 * pixel;
+                let actual = iterations(orbit.iterate::<true, true, false>(dx + x, dy + y, 3000));
+                assert_eq!(actual, exact_escape(&moved, x, y, 3000), "pixel {i}");
+            }
+        }
     }
 
     #[test]
@@ -466,12 +591,18 @@ mod tests {
 
     #[test]
     fn an_orbit_rebuilt_from_its_points_equals_the_original() {
-        let view = Viewport::from_f64(-1.2494989, 0.030333, 1e12);
-        let orbit = ReferenceOrbit::compute(&view, 3000, 0.5);
-        let rebuilt = ReferenceOrbit::from_points(&view, 3000, 0.5, orbit.points.clone());
+        let view = seahorse(1e12);
+        let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 0.5));
+        let rebuilt = Arc::new(ReferenceOrbit::from_points(
+            (view.center_x.clone(), view.center_y.clone()),
+            orbit.frac_bits,
+            orbit.reach,
+            3000,
+            orbit.points.clone(),
+        ));
         assert_eq!(rebuilt.points, orbit.points);
         assert_eq!(rebuilt.bla, orbit.bla);
-        assert!(rebuilt.covers(&view, 0.5));
-        assert!(rebuilt.extended(4000).is_none());
+        assert!(rebuilt.serving(&view, 3000, 0.5).is_some());
+        assert!(rebuilt.serving(&view, 4000, 0.5).is_none());
     }
 }

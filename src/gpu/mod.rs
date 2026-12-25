@@ -549,7 +549,14 @@ impl GpuRenderer {
             )),
         };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let buffers = Buffers::new(self, &orbit, variant.skip, pixels, output)?;
+        let buffers = Buffers::new(
+            self,
+            &orbit,
+            opts.max_iterations,
+            variant.skip,
+            pixels,
+            output,
+        )?;
         if scope.pop().await.is_some() {
             return Err(GpuError::OutOfMemory);
         }

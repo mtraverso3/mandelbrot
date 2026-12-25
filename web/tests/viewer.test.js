@@ -96,5 +96,26 @@ for (const gpu of [false, true]) {
             await assertDraws(page);
             assert.notDeepEqual(await pixels(page), start);
         });
+
+        // The moved view keeps the first one's reference orbit, which its workers share
+        test('keeps the picture in place when panning a deep view', async () => {
+            const page = await viewer.open(DEEP);
+            const { width } = page.viewportSize();
+            const before = await pixels(page);
+            await page.keyboard.press('ArrowRight');
+            await finished(page);
+            await assertDraws(page);
+            const after = await pixels(page);
+            const shift = width / 10;
+            let [moved, total] = [0, 0];
+            for (let i = 0; i < after.length; i += 4) {
+                if ((i / 4) % width >= width - shift) continue;
+                total++;
+                const differs = [0, 1, 2].some((c) => Math.abs(after[i + c] - before[i + shift * 4 + c]) > 8);
+                if (differs) moved++;
+            }
+            // Any new view reshuffles its chaotic texture, a fifth of this one
+            assert.ok(moved < 0.3 * total, `${moved} of ${total} pixels changed`);
+        });
     });
 }

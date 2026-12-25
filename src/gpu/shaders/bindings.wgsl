@@ -23,7 +23,7 @@ struct Params {
     pixel_exponent: i32,
     use_points: u32,
     pack_escapes: u32,
-    // The main cardioid's and period-2 bulb's equations expanded around the view's center,
+    // The main cardioid's and period-2 bulb's equations expanded around the reference,
     // so each pixel only adds small terms in its offset: see `in_main_cardioid_or_bulb`
     cardioid: vec4<f32>,
     bulb: vec4<f32>,

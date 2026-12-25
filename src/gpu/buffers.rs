@@ -3,8 +3,8 @@
 use super::{GpuError, GpuRenderer, Output};
 use crate::ReferenceOrbit;
 use crate::color::PALETTE_SIZE;
-use crate::perturbation::{fixed_to_f64, precision_bits};
-use crate::render::{PERTURBATION_ZOOM, Renderer, Shading, Viewport};
+use crate::perturbation::fixed_to_f64;
+use crate::render::{PERTURBATION_ZOOM, Renderer, Shading};
 use bytemuck::{Pod, Zeroable};
 use wgpu::BufferUsages as Usage;
 use wgpu::util::DeviceExt;
@@ -59,13 +59,13 @@ impl Params {
         let light = renderer.light();
         let (pixel_mantissa, pixel_exponent) = split(renderer.pixel_size());
         let (left, top) = renderer.origin();
-        let (cardioid, bulb) = bulb_terms(view);
+        let (cardioid, bulb) = bulb_terms(orbit);
         Self {
             width: opts.width,
             first_row: 0,
             rows: opts.height,
             max_iterations: opts.max_iterations.min(u32::MAX as usize - 1) as u32,
-            last: (orbit.points().len() - 1) as u32,
+            last: (orbit.points_within(opts.max_iterations).len() - 1) as u32,
             pixel_size: renderer.pixel_size() as f32,
             left: left as f32,
             top: top as f32,
@@ -95,15 +95,15 @@ impl Params {
     }
 }
 
-/// The terms of the main cardioid and period-2 bulb tests that depend only on the view's
-/// center, computed exactly: `[q0 (q0 + s0) - y0^2 / 4, q0, s0, y0]` with `s0 = x0 - 1/4` and
-/// `q0 = s0^2 + y0^2`, and `[(x0 + 1)^2 + y0^2 - 1/16, x0 + 1, y0, 0]`.
-fn bulb_terms(view: &Viewport) -> ([f32; 4], [f32; 4]) {
-    let bits = precision_bits(view.zoom) + 64;
+/// The terms of the main cardioid and period-2 bulb tests that depend only on the
+/// reference point, computed exactly: `[q0 (q0 + s0) - y0^2 / 4, q0, s0, y0]` with
+/// `s0 = x0 - 1/4` and `q0 = s0^2 + y0^2`, and `[(x0 + 1)^2 + y0^2 - 1/16, x0 + 1, y0, 0]`.
+fn bulb_terms(orbit: &ReferenceOrbit) -> ([f32; 4], [f32; 4]) {
+    let bits = orbit.frac_bits() + 64;
     let shift = bits as usize;
     let one = num_bigint::BigInt::from(1) << shift;
-    let x = view.center_x.to_fixed(bits);
-    let y = view.center_y.to_fixed(bits);
+    let (x, y) = orbit.center();
+    let (x, y) = (x.to_fixed(bits), y.to_fixed(bits));
     let square = |v: &num_bigint::BigInt| (v * v) >> shift;
     let s = &x - (&one >> 2usize);
     let q = square(&s) + square(&y);
@@ -242,28 +242,31 @@ impl Drop for Buffers {
 }
 
 impl Buffers {
-    /// Buffers for bands of up to `pixels` pixels, with the skip table only if `skip`.
+    /// Buffers for bands of up to `pixels` pixels, with the skip table only if `skip`. The
+    /// orbit may go on past the render's `max_iterations`; the rest of it stays behind.
     pub(super) fn new(
         gpu: &GpuRenderer,
         orbit: &ReferenceOrbit,
+        max_iterations: usize,
         skip: bool,
         pixels: usize,
         output: Output,
     ) -> Result<Self, GpuError> {
         let device = &gpu.device;
-        let table = if skip { orbit.bla().levels() } else { &[] };
+        let points = orbit.points_within(max_iterations);
+        let table = orbit.bla().levels_within(points.len());
         // The shader only skips from level 1 up, so the largest level stays behind
-        let uploaded = || table.iter().skip(1);
+        let uploaded = || table.clone().skip(1).filter(|_| skip);
         let limits = device.limits();
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        let largest = (orbit.points().len() * size_of::<OrbitPoint>())
-            .max(uploaded().map(Vec::len).sum::<usize>() * size_of::<Step>());
+        let largest = (points.len() * size_of::<OrbitPoint>())
+            .max(uploaded().map(<[_]>::len).sum::<usize>() * size_of::<Step>());
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
-        let points: Vec<OrbitPoint> = orbit.points().iter().map(|&z| OrbitPoint::new(z)).collect();
+        let points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
         let mut steps = Vec::new();
         let mut levels = vec![[0u32; 2]];
         for level in uploaded() {

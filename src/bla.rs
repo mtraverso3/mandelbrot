@@ -65,6 +65,14 @@ impl Table {
         &self.levels
     }
 
+    /// The part of each level built from the first `points` points of the orbit.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn levels_within(&self, points: usize) -> impl Iterator<Item = &[Step]> + Clone {
+        let singles = points.saturating_sub(2);
+        let levels = self.levels.iter().enumerate();
+        levels.map(move |(k, level)| &level[..level.len().min(singles >> k)])
+    }
+
     pub(crate) fn lookup(&self, m: usize, delta_sqr: f64, budget: usize) -> Option<(&Step, usize)> {
         let index = m.checked_sub(1)?;
         let aligned = (index.trailing_zeros() as usize).min(self.levels.len() - 1);
