@@ -33,7 +33,7 @@ struct Params {
     // RGB, 0-255
     interior: vec4<f32>,
     // Each stop's color, then its position in the cycle
-    palette: array<vec4<f32>, 16>,
+    palette: array<vec4<f32>, 32>,
 }
 
 // Past f32 range, values are also kept as mantissa * 2^exponent

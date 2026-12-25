@@ -1,4 +1,5 @@
-import { maxZoom, paletteNames, presetNames } from './mandelbrot_web.js';
+import { setupColorControls, updateColorControls } from './colorpanel.js';
+import { maxZoom, presetNames } from './mandelbrot_web.js';
 import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
 import { formatZoom, presetFor, shorten } from './view.js';
 
@@ -20,8 +21,7 @@ export function updateControls(state, devices) {
     const preset = presetFor(state.preset);
     const atPreset = preset.x === view.x && preset.y === view.y && preset.zoom === view.zoom;
     $('preset').value = atPreset ? state.preset : 'custom';
-    $('shading').value = state.colors.shading;
-    $('palette').value = state.colors.palette;
+    updateColorControls(state.colors);
     const gpuOption = $('backend').options[0];
     gpuOption.disabled = devices.gpu === null;
     gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : `GPU${devices.gpu ? ` · ${devices.gpu}` : ''}`;
@@ -101,8 +101,8 @@ function setPanelCollapsed(collapsed) {
 
 /**
  * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
- * `goToPreset()`, `zoomOut()`, `render()`, `updateColors()`, `resize()`, `exportImage(scale)`
- * and `toggleAutoZoom()`.
+ * `goToPreset()`, `zoomOut()`, `render()`, `resize()`, `exportImage(scale)`,
+ * `toggleAutoZoom()`, and what `setupColorControls` takes.
  */
 export function setupControls(state, host) {
     const presetSelect = $('preset');
@@ -116,20 +116,7 @@ export function setupControls(state, host) {
         state.preset = presetSelect.value;
         host.goToPreset();
     });
-    $('shading').addEventListener('change', (event) => {
-        state.colors = { ...state.colors, shading: event.target.value };
-        host.writeUrl(false);
-        host.updateColors();
-    });
-    const paletteSelect = $('palette');
-    for (const name of paletteNames()) {
-        paletteSelect.add(new Option(name[0].toUpperCase() + name.slice(1), name));
-    }
-    paletteSelect.addEventListener('change', () => {
-        state.colors = { ...state.colors, palette: paletteSelect.value };
-        host.writeUrl(false);
-        host.updateColors();
-    });
+    setupColorControls(host);
     $('backend').addEventListener('change', (event) => {
         state.backend = event.target.value;
         host.render();

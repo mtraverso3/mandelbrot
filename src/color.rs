@@ -1,8 +1,11 @@
+use crate::render::{ColorBands, RenderOptions};
 use image::Rgb;
 use std::fmt::{self, Display};
 use std::str::FromStr;
 
-const CLASSIC: [[u8; 3]; MAX_STOPS] = [
+const BUILT_IN_STOPS: usize = 16;
+
+const CLASSIC: [[u8; 3]; BUILT_IN_STOPS] = [
     [66, 30, 15],
     [25, 7, 26],
     [9, 1, 47],
@@ -21,7 +24,7 @@ const CLASSIC: [[u8; 3]; MAX_STOPS] = [
     [106, 52, 3],
 ];
 
-const FIRE: [[u8; 3]; MAX_STOPS] = [
+const FIRE: [[u8; 3]; BUILT_IN_STOPS] = [
     [20, 0, 0],
     [60, 4, 0],
     [110, 10, 0],
@@ -40,7 +43,7 @@ const FIRE: [[u8; 3]; MAX_STOPS] = [
     [50, 5, 0],
 ];
 
-const OCEAN: [[u8; 3]; MAX_STOPS] = [
+const OCEAN: [[u8; 3]; BUILT_IN_STOPS] = [
     [2, 10, 30],
     [4, 24, 58],
     [6, 42, 88],
@@ -59,7 +62,7 @@ const OCEAN: [[u8; 3]; MAX_STOPS] = [
     [6, 26, 56],
 ];
 
-const MONO: [[u8; 3]; MAX_STOPS] = [
+const MONO: [[u8; 3]; BUILT_IN_STOPS] = [
     [14, 14, 14],
     [23, 23, 23],
     [47, 47, 47],
@@ -78,7 +81,7 @@ const MONO: [[u8; 3]; MAX_STOPS] = [
     [23, 23, 23],
 ];
 
-const SUNSET: [[u8; 3]; MAX_STOPS] = [
+const SUNSET: [[u8; 3]; BUILT_IN_STOPS] = [
     [16, 8, 40],
     [40, 14, 72],
     [72, 20, 100],
@@ -108,7 +111,7 @@ const BRIGHTNESS_BOOST: f64 = 0.3;
 pub(crate) const CYCLE: f64 = 16.0;
 /// Positions of [`Stop`]s in one cycle.
 pub(crate) const STOP_UNITS: u16 = 10_000;
-pub(crate) const MAX_STOPS: usize = 16;
+pub const MAX_STOPS: usize = 32;
 
 /// A color of a gradient, and where it lies in the cycle, in ten-thousandths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,7 +121,7 @@ pub struct Stop {
 }
 
 /// Colors that escapes cycle through, by their position in the color bands: a gradient between
-/// up to 16 stops, whose end runs into its start.
+/// up to 32 stops, whose end runs into its start.
 ///
 /// Its text form is a built-in palette's name, or the stops' colors in hex joined by dashes, as
 /// in `000764-ffffff-ffaa00`. They are spread evenly unless followed by their positions, as in
@@ -150,22 +153,22 @@ impl Palette {
         ("sunset", Palette::SUNSET),
     ];
 
-    const fn evenly_spaced(colors: &[[u8; 3]; MAX_STOPS]) -> Self {
+    const fn evenly_spaced(colors: &[[u8; 3]; BUILT_IN_STOPS]) -> Self {
         let mut stops = [Stop {
             at: 0,
             color: [0; 3],
         }; MAX_STOPS];
         let mut i = 0;
-        while i < MAX_STOPS {
+        while i < BUILT_IN_STOPS {
             stops[i] = Stop {
-                at: even_position(i, MAX_STOPS),
+                at: even_position(i, BUILT_IN_STOPS),
                 color: colors[i],
             };
             i += 1;
         }
         Self {
             stops,
-            len: MAX_STOPS,
+            len: BUILT_IN_STOPS,
         }
     }
 
@@ -334,6 +337,52 @@ impl Light {
             direction: (x, y),
             ambient: 1.0 - self.strength,
             boost: 1.0 + BRIGHTNESS_BOOST * self.strength / Self::default().strength,
+        }
+    }
+}
+
+/// The coloring of a render as shaders take it, with the position of whole blocks of iterations
+/// worked out beforehand, as f32 is too coarse for it.
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderColors {
+    pub inv_band_scale: f32,
+    /// How far [`ITERATION_BLOCK`] iterations move the colors, within one cycle.
+    pub band_cycle: f32,
+    pub band_phase: f32,
+    pub light: [f32; 2],
+    pub ambient_light: f32,
+    pub light_boost: f32,
+    /// How many entries of `palette` are used.
+    pub stops: u32,
+    pub interior: [f32; 4],
+    /// Each stop's color, then its position in color bands.
+    pub palette: [[f32; 4]; MAX_STOPS],
+}
+
+const ITERATION_BLOCK: f64 = 4096.0;
+
+impl RenderOptions {
+    /// How to draw a render whose bands are `bands`.
+    pub fn shader_colors(&self, bands: ColorBands) -> ShaderColors {
+        let bands = self.drawn_bands(bands);
+        let shader = self.light.shader();
+        let (x, y) = shader.direction;
+        let [red, green, blue] = self.interior.0.map(f32::from);
+        let mut palette = [[0.0; 4]; MAX_STOPS];
+        for (entry, stop) in palette.iter_mut().zip(self.palette.stops()) {
+            let [r, g, b] = stop.color.map(f32::from);
+            *entry = [r, g, b, stop.at as f32 * (CYCLE as f32 / STOP_UNITS as f32)];
+        }
+        ShaderColors {
+            inv_band_scale: (1.0 / bands.scale) as f32,
+            band_cycle: (ITERATION_BLOCK / bands.scale).rem_euclid(CYCLE) as f32,
+            band_phase: bands.phase.rem_euclid(CYCLE) as f32,
+            light: [x as f32, y as f32],
+            ambient_light: shader.ambient as f32,
+            light_boost: shader.boost as f32,
+            stops: self.palette.stops().len() as u32,
+            interior: [red, green, blue, 0.0],
+            palette,
         }
     }
 }

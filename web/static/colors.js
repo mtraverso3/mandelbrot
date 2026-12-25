@@ -13,10 +13,13 @@ export const DEFAULT_COLORS = {
     // cycles
     density: 1,
     shift: 0,
+    // How fast they move along by themselves, in cycles per second
+    cycling: 0,
 };
 
 export const MIN_DENSITY = 1 / 16;
 export const MAX_DENSITY = 16;
+const MAX_CYCLING = 1;
 
 /** The colors in a link's parameters. What is missing or malformed is left at its default. */
 export function readColors(params) {
@@ -26,6 +29,8 @@ export function readColors(params) {
         return Number.isFinite(parsed) ? Math.min(Math.max(parsed, min), max) : fallback;
     };
     const defaults = DEFAULT_COLORS;
+    // The button still works then
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const interior = params.get('i') ?? '';
     return {
         palette: normalizePalette(params.get('c') ?? '') ?? defaults.palette,
@@ -35,16 +40,17 @@ export function readColors(params) {
         interior: /^[0-9a-f]{6}$/i.test(interior) ? interior.toLowerCase() : defaults.interior,
         density: number('d', defaults.density, MIN_DENSITY, MAX_DENSITY),
         shift: number('o', defaults.shift, 0, 1),
+        cycling: still ? 0 : number('v', defaults.cycling, -MAX_CYCLING, MAX_CYCLING),
     };
 }
 
 /** The parameters `readColors` takes, with only the first two there when they are the defaults. */
 export function writeColors(colors) {
     const params = { s: colors.shading, c: colors.palette };
-    const keys = { a: 'lightAngle', l: 'lightStrength', i: 'interior', d: 'density', o: 'shift' };
+    const keys = { a: 'lightAngle', l: 'lightStrength', i: 'interior', d: 'density', o: 'shift', v: 'cycling' };
     for (const [key, name] of Object.entries(keys)) {
         const value = colors[name];
-        if (value !== DEFAULT_COLORS[name]) params[key] = typeof value === 'number' ? Number(value.toFixed(4)) : value;
+        if (value !== DEFAULT_COLORS[name]) params[key] = typeof value === 'number' ? Number(value.toFixed(6)) : value;
     }
     return params;
 }

@@ -44,7 +44,7 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = RenderOptions::default().shading)]
     shading: Shading,
 
-    /// Color palette: classic, fire, ocean, mono, sunset, or up to 16 hex colors to cycle through,
+    /// Color palette: classic, fire, ocean, mono, sunset, or up to 32 hex colors to cycle through,
     /// like 000764-ffffff-ffaa00, each with an optional position from 0 to 9999, like ffffff_2500
     #[arg(long, global = true, default_value_t = RenderOptions::default().palette)]
     palette: Palette,
