@@ -85,7 +85,12 @@ fn iterate(
         if level >= 0 {
             let range = params.skips[level];
             let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
-            state.delta = mul(skip.a, state.delta) + mul(skip.b, dc);
+            let next = mul(skip.a, state.delta) + mul(skip.b, dc);
+            if DEEP && needs_exponent(next) {
+                state = store_delta(state, deep_skip(skip, Fx(state.delta, 0), deep_offset(pixel)));
+            } else {
+                state.delta = next;
+            }
             if DETECT_INTERIOR && contract(&state, skip.a, 0) {
                 state = finish_interior(state, index);
                 break;
@@ -132,7 +137,12 @@ fn iterate(
             state.delta = z;
             state.m = 0u;
         }
-        state.delta = 2.0 * mul(orbit[state.m].z, state.delta) + mul(state.delta, state.delta) + dc;
+        let next = 2.0 * mul(orbit[state.m].z, state.delta) + mul(state.delta, state.delta) + dc;
+        if DEEP && needs_exponent(next) {
+            state = store_delta(state, deep_next(state.m, Fx(state.delta, 0), deep_offset(pixel)));
+        } else {
+            state.delta = next;
+        }
         state.m++;
         state.n++;
     }

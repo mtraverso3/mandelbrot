@@ -1,8 +1,16 @@
 // Past zoom 1e30, pixel offsets start below the smallest normal f32. Until they grow past
 // 2^PLAIN_EXPONENT they are iterated as mantissa * 2^exponent, against the orbit and the
-// skip table kept the same way; from then on plain f32 is exact enough.
+// skip table kept the same way; past that plain f32 is exact enough. Offsets shrink again where
+// the orbit passes close to 0, as it does once a period near a minibrot, and then return to
+// this form.
 
-const PLAIN_EXPONENT: i32 = -64;
+// Squares of larger offsets are normal f32s, so they can still be compared
+const PLAIN_EXPONENT: i32 = -60;
+
+/// Whether a plain step led to an offset so small that the terms f32 lost could matter.
+fn needs_exponent(delta: vec2<f32>) -> bool {
+    return max(abs(delta.x), abs(delta.y)) < ldexp(1.0, PLAIN_EXPONENT);
+}
 
 struct Fx {
     mantissa: vec2<f32>,
@@ -54,10 +62,40 @@ fn fx_smaller(a: Fx, b_size: f32, b_exponent: i32) -> bool {
     return ldexp(a_size, shift) < b_size;
 }
 
+fn deep_skip(skip: Step, delta: Fx, dc: Fx) -> Fx {
+    return fx_add(fx_mul(skip.a_mantissa, skip.a_exponent, delta), fx_mul(skip.b_mantissa, skip.b_exponent, dc));
+}
+
+/// One step on from an offset to the orbit's point `m`.
+fn deep_next(m: u32, offset: Fx, dc: Fx) -> Fx {
+    let reference = orbit[m];
+    let twice = fx_mul(2.0 * reference.mantissa, reference.exponent, offset);
+    let square = Fx(mul(offset.mantissa, offset.mantissa), 2 * offset.exponent);
+    return fx_add(fx_add(twice, square), dc);
+}
+
+fn deep_offset(pixel: vec2<f32>) -> Fx {
+    return Fx(pixel * params.pixel_mantissa, params.pixel_exponent);
+}
+
+/// Keeps `delta` with a separate exponent only if it needs one.
+fn store_delta(state_in: State, delta: Fx) -> State {
+    var state = state_in;
+    let normalized = fx_normalize(delta);
+    if normalized.exponent > PLAIN_EXPONENT {
+        state.delta = ldexp(normalized.mantissa, vec2(normalized.exponent));
+        state.delta_exponent = 0;
+    } else {
+        state.delta = normalized.mantissa;
+        state.delta_exponent = normalized.exponent;
+    }
+    return state;
+}
+
 fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
     var state = state_in;
     let delta = Fx(state.delta, state.delta_exponent);
-    let dc = Fx(pixel * params.pixel_mantissa, params.pixel_exponent);
+    let dc = deep_offset(pixel);
     var next: Fx;
 
     var level = -1;
@@ -67,7 +105,7 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
     if level >= 0 {
         let range = params.skips[level];
         let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
-        next = fx_add(fx_mul(skip.a_mantissa, skip.a_exponent, delta), fx_mul(skip.b_mantissa, skip.b_exponent, dc));
+        next = deep_skip(skip, delta, dc);
         if DETECT_INTERIOR && contract(&state, skip.a_mantissa, skip.a_exponent) {
             return finish_interior(state, index);
         }
@@ -107,23 +145,11 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
             offset = full;
             state.m = 0u;
         }
-        let reference = orbit[state.m];
-        let twice = fx_mul(2.0 * reference.mantissa, reference.exponent, offset);
-        let square = Fx(mul(offset.mantissa, offset.mantissa), 2 * offset.exponent);
-        next = fx_add(fx_add(twice, square), dc);
+        next = deep_next(state.m, offset, dc);
         state.m++;
         state.n++;
     }
-
-    let normalized = fx_normalize(next);
-    if normalized.exponent > PLAIN_EXPONENT {
-        state.delta = ldexp(normalized.mantissa, vec2(normalized.exponent));
-        state.delta_exponent = 0;
-    } else {
-        state.delta = normalized.mantissa;
-        state.delta_exponent = normalized.exponent;
-    }
-    return state;
+    return store_delta(state, next);
 }
 
 /// `skip_level` for an offset kept as mantissa and exponent.
