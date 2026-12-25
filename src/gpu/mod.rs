@@ -4,11 +4,11 @@ mod buffers;
 #[cfg(test)]
 mod tests;
 
+use crate::ReferenceOrbit;
 use crate::render::{
-    MAX_AUTO_ITERATIONS, PERTURBATION_ZOOM, PROBE_COLUMNS, RenderOptions, Renderer, Shading,
-    UNDECIDED_FRACTION, Viewport, probe_rows,
+    ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Shading,
+    Viewport,
 };
-use crate::{Palette, ReferenceOrbit};
 use buffers::{Buffers, Params, Sample};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -19,6 +19,7 @@ const DEEP_ZOOM: f64 = 1e30;
 const WORKGROUP_SIZE: u32 = 8;
 /// The sample of a pixel that is neither escaped nor known to be interior.
 const UNDECIDED: u32 = u32::MAX - 1;
+const INTERIOR: u32 = u32::MAX;
 
 const SHADER: &str = concat!(
     include_str!("shaders/bindings.wgsl"),
@@ -225,6 +226,7 @@ impl GpuRenderer {
         &self.adapter_name
     }
 
+    /// [`crate::auto_iterations`], probing on the GPU.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn auto_iterations(
         &self,
@@ -232,57 +234,106 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> Result<usize, GpuError> {
-        let limit = pollster::block_on(self.auto_iterations_async(view, width, height, || false))?;
-        Ok(limit.expect("never cancelled"))
+        let opts = RenderOptions {
+            width,
+            height,
+            ..RenderOptions::default()
+        };
+        let renderer =
+            pollster::block_on(self.choosing_iterations(view, &opts, None, None, || false))?;
+        Ok(renderer.expect("never cancelled").max_iterations())
     }
 
-    /// [`crate::auto_iterations`], probing on the GPU. Returns `Ok(None)` if `cancelled`
-    /// returned true first.
-    pub async fn auto_iterations_async(
+    /// [`Renderer::continuing`], probing on the GPU. Returns `Ok(None)` if `cancelled` returned
+    /// true first.
+    pub async fn continuing(
         &self,
         view: &Viewport,
-        width: u32,
-        height: u32,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: Option<ColorBands>,
         cancelled: impl Fn() -> bool,
-    ) -> Result<Option<usize>, GpuError> {
-        let rows = probe_rows(width, height);
+    ) -> Result<Option<Renderer>, GpuError> {
+        self.set_up(view, opts, previous, bands, &cancelled).await
+    }
+
+    /// [`Renderer::choosing_iterations`], probing on the GPU. Returns `Ok(None)` if `cancelled`
+    /// returned true first.
+    pub async fn choosing_iterations(
+        &self,
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: Option<ColorBands>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<Renderer>, GpuError> {
         let mut limit = RenderOptions::default().max_iterations;
-        while limit * 4 <= MAX_AUTO_ITERATIONS {
+        let mut last = None;
+        loop {
             let opts = RenderOptions {
-                width: PROBE_COLUMNS as u32,
-                height: rows as u32,
                 max_iterations: limit,
-                shading: Shading::Flat,
-                palette: Palette::Classic,
+                ..*opts
             };
-            let renderer = Renderer::unprobed(view, &opts);
-            let variant = Variant {
-                detect_interior: true,
-                ..Variant::new(&renderer)
-            };
-            let mut undecided = 0;
-            let finished = self
-                .run(
-                    &renderer,
-                    variant,
-                    CHUNKING,
-                    Output::Samples,
-                    &cancelled,
-                    &mut |_, bytes| {
-                        let samples = bytemuck::pod_collect_to_vec::<u8, Sample>(bytes);
-                        undecided += samples.iter().filter(|s| s.iterations == UNDECIDED).count();
-                    },
-                )
-                .await?;
-            if !finished {
+            let previous = last.as_ref().or(previous);
+            let Some(renderer) = self
+                .set_up(view, &opts, previous, bands, &cancelled)
+                .await?
+            else {
                 return Ok(None);
+            };
+            match renderer.higher_limit() {
+                Some(higher) => limit = higher,
+                None => return Ok(Some(renderer)),
             }
-            if undecided as f64 <= UNDECIDED_FRACTION * (PROBE_COLUMNS * rows) as f64 {
-                break;
-            }
-            limit *= 4;
+            last = Some(renderer);
         }
-        Ok(Some(limit))
+    }
+
+    async fn set_up(
+        &self,
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: Option<ColorBands>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Renderer>, GpuError> {
+        let mut renderer = Renderer::unprobed_for_gpu(view, opts, previous);
+        let probe = match renderer.probe() {
+            Some(probe) => probe,
+            None => match self.probe(&renderer, cancelled).await? {
+                Some(probe) => probe,
+                None => return Ok(None),
+            },
+        };
+        renderer.set_probe(probe, bands);
+        Ok(Some(renderer))
+    }
+
+    async fn probe(
+        &self,
+        renderer: &Renderer,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Probe>, GpuError> {
+        let grid = renderer.of_probe();
+        let variant = Variant {
+            detect_interior: true,
+            ..Variant::new(&grid)
+        };
+        let mut outcomes = Vec::new();
+        let finished = self
+            .run(
+                &grid,
+                variant,
+                CHUNKING,
+                Output::Samples,
+                cancelled,
+                &mut |_, bytes| {
+                    let samples = bytemuck::pod_collect_to_vec::<u8, Sample>(bytes);
+                    outcomes.extend(samples.iter().map(outcome));
+                },
+            )
+            .await?;
+        Ok(finished.then(|| Probe::new(&outcomes)))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -291,12 +342,31 @@ impl GpuRenderer {
         view: &Viewport,
         opts: &RenderOptions,
     ) -> Result<image::RgbImage, GpuError> {
+        self.draw(&Renderer::new(view, opts))
+    }
+
+    /// [`GpuRenderer::render`] with the limit [`crate::auto_iterations`] chooses, which it
+    /// returns too.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_choosing_iterations(
+        &self,
+        view: &Viewport,
+        opts: &RenderOptions,
+    ) -> Result<(image::RgbImage, usize), GpuError> {
+        let renderer =
+            pollster::block_on(self.choosing_iterations(view, opts, None, None, || false))?
+                .expect("never cancelled");
+        Ok((self.draw(&renderer)?, renderer.max_iterations()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw(&self, renderer: &Renderer) -> Result<image::RgbImage, GpuError> {
         use rayon::prelude::*;
-        let renderer = Renderer::new(view, opts);
+        let opts = renderer.options();
         let mut img = image::RgbImage::new(opts.width, opts.height);
         let row_len = opts.width as usize * 3;
         pollster::block_on(self.render_rows(
-            &renderer,
+            renderer,
             || false,
             |first_row, rgba| {
                 let start = first_row as usize * row_len;
@@ -534,6 +604,19 @@ impl GpuRenderer {
         drop(view);
         buffer.unmap();
         Ok(value)
+    }
+}
+
+fn outcome(sample: &Sample) -> Outcome {
+    match sample.iterations {
+        INTERIOR => Outcome::Interior,
+        UNDECIDED => Outcome::Undecided,
+        iterations => Outcome::Escaped(Escape {
+            iterations: iterations as usize,
+            norm_sqr: sample.norm_sqr as f64,
+            z: (0.0, 0.0),
+            derivative: (1.0, 0.0),
+        }),
     }
 }
 

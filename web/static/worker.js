@@ -1,4 +1,4 @@
-import init, { autoIterations, lastBands, renderPixels, renderRows } from './mandelbrot_web.js';
+import init, { lastOrbit, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
 
 const ready = init();
 
@@ -9,12 +9,20 @@ self.onunhandledrejection = ({ reason }) => {
 
 self.onmessage = async ({ data: task }) => {
     await ready;
-    if (task.kind === 'iterations') {
-        const { view, width, height } = task;
-        self.postMessage({ ...task, iterations: autoIterations(view.x, view.y, view.zoom, width, height) });
+    const { view, width, height, iterations, normal, palette, bands } = task;
+    if (task.kind === 'setup') {
+        const [chosen, ...used] = setUp(
+            view.x, view.y, view.zoom, width, height, iterations,
+            bands?.[0] ?? NaN, bands?.[1] ?? NaN,
+        );
+        const orbit = lastOrbit();
+        self.postMessage({ ...task, iterations: chosen, bands: used, orbit }, [orbit.buffer]);
         return;
     }
-    const { view, width, height, iterations, normal, palette, bands } = task;
+    if (task.kind === 'orbit') {
+        shareOrbit(view.x, view.y, view.zoom, width, height, iterations, task.orbit);
+        return;
+    }
     if (task.kind === 'refine') {
         const pixels = renderPixels(
             view.x, view.y, view.zoom,
@@ -29,7 +37,7 @@ self.onmessage = async ({ data: task }) => {
         view.x, view.y, view.zoom,
         width, height, iterations, normal, palette,
         task.firstRow, task.rowCount,
-        bands?.[0] ?? NaN, bands?.[1] ?? NaN,
+        bands[0], bands[1],
     );
-    self.postMessage({ ...task, pixels, bands: Array.from(lastBands()) }, [pixels.buffer]);
+    self.postMessage({ ...task, pixels }, [pixels.buffer]);
 };

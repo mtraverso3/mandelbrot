@@ -5,14 +5,14 @@ const EPSILON: f64 = 1.0 / (1u64 << 24) as f64;
 
 type Complex = (f64, f64);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Step {
     pub(crate) a: Complex,
     pub(crate) b: Complex,
     pub(crate) radius_sqr: f64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Table {
     // levels[k][j] advances 2^k iterations from reference index 1 + j * 2^k
     levels: Vec<Vec<Step>>,
@@ -28,23 +28,36 @@ fn abs(x: Complex) -> f64 {
 
 impl Table {
     pub(crate) fn new(orbit: &[Complex], max_offset: f64) -> Self {
-        // Z_0 = 0 cannot be skipped over, and the last point may already have escaped
-        let single: Vec<Step> = orbit[1..orbit.len().saturating_sub(1).max(1)]
-            .iter()
-            .map(|&z| Step {
-                a: (2.0 * z.0, 2.0 * z.1),
-                b: (1.0, 0.0),
-                radius_sqr: (EPSILON * abs(z)).powi(2),
-            })
-            .collect();
+        let mut table = Self {
+            levels: vec![Vec::new()],
+        };
+        table.extend(orbit, max_offset);
+        table
+    }
 
-        let mut levels = vec![single];
-        while levels.last().is_some_and(|level| level.len() >= 2) {
-            let (pairs, _) = levels.last().unwrap().as_chunks::<2>();
-            let merged = pairs.iter().map(|[x, y]| merge(x, y, max_offset)).collect();
-            levels.push(merged);
+    /// Covers the rest of `orbit`, whose start this table was built from.
+    pub(crate) fn extend(&mut self, orbit: &[Complex], max_offset: f64) {
+        // Z_0 = 0 cannot be skipped over, and the last point may already have escaped
+        let end = orbit.len().saturating_sub(1).max(1);
+        let single = &mut self.levels[0];
+        single.extend(orbit[1 + single.len()..end].iter().map(|&z| Step {
+            a: (2.0 * z.0, 2.0 * z.1),
+            b: (1.0, 0.0),
+            radius_sqr: (EPSILON * abs(z)).powi(2),
+        }));
+
+        let mut k = 0;
+        while self.levels[k].len() >= 2 {
+            if k + 1 == self.levels.len() {
+                self.levels.push(Vec::new());
+            }
+            let (lower, upper) = self.levels.split_at_mut(k + 1);
+            let (pairs, _) = lower[k].as_chunks::<2>();
+            let merged = &mut upper[0];
+            let new = &pairs[merged.len()..];
+            merged.extend(new.iter().map(|[x, y]| merge(x, y, max_offset)));
+            k += 1;
         }
-        Self { levels }
     }
 
     #[cfg(feature = "gpu")]
@@ -124,6 +137,18 @@ mod tests {
         assert_eq!(table.lookup(1, 0.0, 5).unwrap().1, 4);
         assert_eq!(table.lookup(3, 0.0, 100).unwrap().1, 2);
         assert!(table.lookup(1, 1.0, 100).is_none());
+    }
+
+    #[test]
+    fn an_extended_table_equals_one_built_directly() {
+        let orbit: Vec<Complex> = (0..200)
+            .map(|i| ((0.1 * i as f64).sin(), 1e-3 * i as f64))
+            .collect();
+        for start in [1, 2, 3, 17, 199, 200] {
+            let mut table = Table::new(&orbit[..start], 1e-9);
+            table.extend(&orbit, 1e-9);
+            assert_eq!(table, Table::new(&orbit, 1e-9), "from {start}");
+        }
     }
 
     #[test]

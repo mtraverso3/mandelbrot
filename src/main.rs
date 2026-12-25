@@ -2,8 +2,8 @@ use clap::builder::PossibleValuesParser;
 use clap::{Args, Parser, Subcommand};
 use image::{ImageFormat, ImageResult, RgbImage};
 use mandelbrot::{
-    Coordinate, MAX_ZOOM, PRESETS, Palette, RenderOptions, Shading, Viewport, auto_iterations,
-    downsample, preset, render,
+    Coordinate, MAX_ZOOM, PRESETS, Palette, RenderOptions, Renderer, Shading, Viewport, downsample,
+    preset, render,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -161,16 +161,6 @@ impl Backend {
         }
     }
 
-    fn auto_iterations(&self, view: &Viewport, width: u32, height: u32) -> Result<usize, String> {
-        match self {
-            Self::Cpu => Ok(auto_iterations(view, width, height)),
-            #[cfg(feature = "gpu")]
-            Self::Gpu(gpu) => gpu
-                .auto_iterations(view, width, height)
-                .map_err(|e| e.to_string()),
-        }
-    }
-
     fn render(&self, view: &Viewport, opts: &RenderOptions) -> Result<RgbImage, String> {
         match self {
             Self::Cpu => Ok(render(view, opts)),
@@ -178,27 +168,48 @@ impl Backend {
             Self::Gpu(gpu) => gpu.render(view, opts).map_err(|e| e.to_string()),
         }
     }
+
+    /// Renders with the iteration limit the view needs, returning it too.
+    fn render_choosing_iterations(
+        &self,
+        view: &Viewport,
+        opts: &RenderOptions,
+    ) -> Result<(RgbImage, usize), String> {
+        match self {
+            Self::Cpu => {
+                let renderer = Renderer::choosing_iterations(view, opts, None, None);
+                Ok((renderer.render(), renderer.max_iterations()))
+            }
+            #[cfg(feature = "gpu")]
+            Self::Gpu(gpu) => gpu
+                .render_choosing_iterations(view, opts)
+                .map_err(|e| e.to_string()),
+        }
+    }
 }
 
 fn run(cli: &Cli, view: &Viewport, start: Instant) -> Result<(), String> {
     let backend = Backend::new(cli.gpu, cli.verbose)?;
-    let opts = RenderOptions {
+    let mut opts = RenderOptions {
         width: cli.width,
         height: cli.height,
-        max_iterations: match cli.iterations {
-            Iterations::Fixed(n) => n,
-            Iterations::Auto => backend.auto_iterations(view, cli.width, cli.height)?,
-        },
         shading: cli.shading,
         palette: cli.palette,
+        ..RenderOptions::default()
     };
-    let img = backend.render(view, &opts)?;
+    let (img, iterations) = match cli.iterations {
+        Iterations::Fixed(n) => {
+            opts.max_iterations = n;
+            (backend.render(view, &opts)?, n)
+        }
+        Iterations::Auto => backend.render_choosing_iterations(view, &opts)?,
+    };
     if cli.verbose {
         println!(
             "Rendered {}x{} with {} iterations in {:.3?}",
             img.width(),
             img.height(),
-            opts.max_iterations,
+            iterations,
             start.elapsed()
         );
     }

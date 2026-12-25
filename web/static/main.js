@@ -68,6 +68,11 @@ const idle = [];
 let queue = [];
 let generation = 0;
 let job = null;
+// What the CPU workers share of a view, computed by one of them: its color bands and the points
+// of its reference orbit
+let setup = null;
+// The view iterations were last chosen for, and the limit
+let chosen = null;
 
 function startWorkers() {
     const count = Math.min(navigator.hardwareConcurrency || 4, 16);
@@ -138,8 +143,38 @@ function onGpuMessage(message) {
 
 function dispatch() {
     while (idle.length && queue.length) {
-        idle.pop().postMessage(queue.shift());
+        const worker = idle.pop();
+        const task = queue.shift();
+        if (task.kind !== 'setup') shareOrbit(worker);
+        worker.postMessage(task);
     }
+}
+
+function setupServes({ view, width, height }) {
+    return setup?.view === view && setup.iterations === state.iterations
+        && setup.height * width === setup.width * height;
+}
+
+function requestSetup({ view, width, height, bands }, iterations) {
+    queue = [{ generation, kind: 'setup', view, width, height, iterations, bands }];
+    dispatch();
+}
+
+function onSetup(worker, { view: _, ...result }) {
+    setup = { ...result, view: job.view, holders: new Set([worker]) };
+    if (job.choosing) {
+        onIterations(setup.iterations);
+    } else {
+        dispatchJob();
+    }
+}
+
+// Copying the orbit's points is far cheaper than each worker computing them
+function shareOrbit(worker) {
+    if (setup?.view !== job.view || !setup.orbit.length || setup.holders.has(worker)) return;
+    const { view, width, height, iterations, orbit } = setup;
+    worker.postMessage({ kind: 'orbit', view, width, height, iterations, orbit });
+    setup.holders.add(worker);
 }
 
 // Enough bands for every worker even in small renders, which are often the slow ones
@@ -159,7 +194,7 @@ function bandTasks(pass, width, height) {
             iterations: state.iterations,
             normal: state.shading === 'normal',
             palette: state.palette,
-            bands: job.bands,
+            bands: setup.bands,
             firstRow,
             rowCount: Math.min(rowsPerBand, height - firstRow),
         });
@@ -184,28 +219,29 @@ function render() {
 
 // Chooses the iteration limit for `view` first when it is automatic, then calls `then`
 function withIterations(view, width, height, then) {
-    if (!state.autoIterations) {
+    const known = chosen?.view === view && chosen.width === width && chosen.height === height
+        && chosen.iterations === state.iterations;
+    if (!state.autoIterations || known) {
         then();
         return;
     }
-    job = { choosing: true, onGpu: usesGpu(), view, width, height, then };
+    job = { choosing: true, onGpu: usesGpu(), view, width, height, bands: state.bands, then };
     chooseIterations();
     updateStatus();
 }
 
 function chooseIterations() {
     const { view, width, height } = job;
-    const task = { generation, kind: 'iterations', view, width, height };
     if (job.onGpu) {
-        gpu.worker.postMessage(task);
+        gpu.worker.postMessage({ generation, kind: 'iterations', view, width, height });
     } else {
-        queue = [task];
-        dispatch();
+        requestSetup(job);
     }
 }
 
 function onIterations(iterations) {
     state.iterations = iterations;
+    chosen = { view: job.view, width: job.width, height: job.height, iterations };
     updateControls();
     job.then();
 }
@@ -276,16 +312,18 @@ function dispatchJob() {
             bands: job.bands,
             passes: job.passes,
         });
-    } else {
+    } else if (setupServes(job)) {
         queue = job.passes.flatMap(({ pass, width, height }) => bandTasks(pass, width, height));
         dispatch();
+    } else {
+        requestSetup(job, state.iterations);
     }
 }
 
 function onBand(worker, band) {
     idle.push(worker);
-    if (band.generation === generation && band.kind === 'iterations') {
-        onIterations(band.iterations);
+    if (band.generation === generation && band.kind === 'setup') {
+        onSetup(worker, band);
     } else if (band.generation === generation && band.kind === 'refine') {
         drawPixels(band);
     } else if (band.generation === generation) {

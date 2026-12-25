@@ -12,8 +12,11 @@ const ready = (async () => {
     }
 })();
 
+let latest = null;
+
 // Renders a job's passes in order; a newer job cancels whatever is still running
 self.onmessage = async ({ data: job }) => {
+    latest = job;
     await ready;
     if (job.kind === 'cancel') {
         viewer.cancel();
@@ -36,15 +39,25 @@ self.onmessage = async ({ data: job }) => {
             );
             return;
         }
+        const full = job.passes[job.passes.length - 1];
+        const chosen = await viewer.chooseBands(
+            view.x, view.y, view.zoom,
+            full.width, full.height, iterations,
+            bands?.[0] ?? NaN, bands?.[1] ?? NaN,
+        );
+        if (!chosen) return;
+        const used = Array.from(chosen);
         for (const { pass, width, height } of job.passes) {
+            // Starting a pass would cancel a newer job
+            if (latest !== job) return;
             const finished = await viewer.render(
                 view.x, view.y, view.zoom,
                 width, height, iterations, normal, palette,
-                bands?.[0] ?? NaN, bands?.[1] ?? NaN,
-                (firstRow, pixels, used) => {
+                used[0], used[1],
+                (firstRow, pixels) => {
                     const band = {
                         kind: 'band', generation, pass, pixels, width, firstRow,
-                        rowCount: pixels.length / 4 / width, bands: Array.from(used),
+                        rowCount: pixels.length / 4 / width, bands: used,
                     };
                     self.postMessage(band, [pixels.buffer]);
                 },

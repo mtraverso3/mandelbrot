@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 thread_local! {
-    // Bands of one view share its reference orbit and color bands
+    // Tasks of one view share its reference orbit
     static LAST: RefCell<Option<Renderer>> = const { RefCell::new(None) };
 }
 
@@ -50,6 +50,79 @@ fn to_strings(view: &Viewport) -> Vec<String> {
     vec![view.center_x.to_string(), view.center_y.to_string()]
 }
 
+/// Chooses the color bands of a view, carried on from the given ones unless they are NaN, and
+/// its iteration limit too unless given one: `[iterations, scale, phase]`.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = setUp)]
+pub fn set_up(
+    center_x: &str,
+    center_y: &str,
+    zoom: f64,
+    width: u32,
+    height: u32,
+    max_iterations: Option<u32>,
+    band_scale: f64,
+    band_phase: f64,
+) -> Result<Vec<f64>, JsError> {
+    let view = viewport(center_x, center_y, zoom)?;
+    let bands = bands(band_scale, band_phase);
+    let mut opts = RenderOptions {
+        width,
+        height,
+        ..RenderOptions::default()
+    };
+    LAST.with_borrow_mut(|last| {
+        let renderer = match max_iterations {
+            Some(max_iterations) => {
+                opts.max_iterations = max_iterations as usize;
+                Renderer::continuing(&view, &opts, last.as_ref(), bands)
+            }
+            None => Renderer::choosing_iterations(&view, &opts, last.as_ref(), bands),
+        };
+        let bands = renderer.color_bands();
+        let iterations = renderer.max_iterations() as f64;
+        *last = Some(renderer);
+        Ok(vec![iterations, bands.scale, bands.phase])
+    })
+}
+
+/// Points of the reference orbit `setUp` computed, as pairs, for [`share_orbit`] to hand to
+/// other workers. Empty for views that need none.
+#[wasm_bindgen(js_name = lastOrbit)]
+pub fn last_orbit() -> Vec<f64> {
+    LAST.with_borrow(|last| {
+        let orbit = last.as_ref().and_then(Renderer::reference_orbit);
+        orbit.map_or(Vec::new(), |orbit| {
+            orbit.points().iter().flat_map(|&(x, y)| [x, y]).collect()
+        })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = shareOrbit)]
+pub fn share_orbit(
+    center_x: &str,
+    center_y: &str,
+    zoom: f64,
+    width: u32,
+    height: u32,
+    max_iterations: u32,
+    points: &[f64],
+) -> Result<(), JsError> {
+    let view = viewport(center_x, center_y, zoom)?;
+    let opts = RenderOptions {
+        width,
+        height,
+        max_iterations: max_iterations as usize,
+        ..RenderOptions::default()
+    };
+    let (points, _) = points.as_chunks::<2>();
+    let points = points.iter().map(|&[x, y]| (x, y)).collect();
+    LAST.set(Some(Renderer::with_orbit_points(&view, &opts, points)));
+    Ok(())
+}
+
+/// Renders rows of the view with the color bands [`set_up`] chose.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderRows)]
 pub fn render_rows_rgba(
@@ -68,9 +141,12 @@ pub fn render_rows_rgba(
 ) -> Result<Vec<u8>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
     let opts = options(width, height, max_iterations, normal_shading, palette);
+    let bands = ColorBands {
+        scale: band_scale,
+        phase: band_phase,
+    };
     LAST.with_borrow_mut(|last| {
-        let renderer =
-            Renderer::continuing(&view, &opts, last.as_ref(), bands(band_scale, band_phase));
+        let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
         let row_count = row_count.min(height.saturating_sub(first_row));
         let mut rgb = vec![0; width as usize * row_count as usize * 3];
         renderer.render_rows(first_row, &mut rgb);
@@ -104,9 +180,12 @@ pub fn render_pixels(
     let view = viewport(center_x, center_y, zoom)?;
     let opts = options(width, height, max_iterations, normal_shading, palette);
     let samples = samples.max(1);
+    let bands = ColorBands {
+        scale: band_scale,
+        phase: band_phase,
+    };
     LAST.with_borrow_mut(|last| {
-        let renderer =
-            Renderer::continuing(&view, &opts, last.as_ref(), bands(band_scale, band_phase));
+        let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
         let points: Vec<_> = supersample::points(&pixels, width, samples, round).collect();
         let colors = renderer.render_points(&points).concat();
         *last = Some(renderer);
@@ -121,17 +200,6 @@ pub fn render_pixels(
 #[wasm_bindgen(js_name = refinePixels)]
 pub fn refine_pixels(rgba: &[u8], width: u32, height: u32) -> Vec<u32> {
     supersample::refine_pixels(rgba, width, height)
-}
-
-/// `[scale, phase]` of the color bands `renderRows` last used.
-#[wasm_bindgen(js_name = lastBands)]
-pub fn last_bands() -> Vec<f64> {
-    LAST.with_borrow(|last| {
-        last.as_ref().map_or(Vec::new(), |renderer| {
-            let bands = renderer.color_bands();
-            vec![bands.scale, bands.phase]
-        })
-    })
 }
 
 #[wasm_bindgen(js_name = paletteNames)]
@@ -192,18 +260,6 @@ pub fn difference(a: &str, b: &str) -> Result<f64, JsError> {
 #[wasm_bindgen(js_name = normalizeCoordinate)]
 pub fn normalize_coordinate(value: &str) -> Option<String> {
     value.parse::<Coordinate>().ok().map(|c| c.to_string())
-}
-
-#[wasm_bindgen(js_name = autoIterations)]
-pub fn auto_iterations(
-    center_x: &str,
-    center_y: &str,
-    zoom: f64,
-    width: u32,
-    height: u32,
-) -> Result<u32, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
-    Ok(mandelbrot::auto_iterations(&view, width, height) as u32)
 }
 
 #[wasm_bindgen(js_name = maxZoom)]
