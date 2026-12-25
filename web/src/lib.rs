@@ -3,8 +3,8 @@ mod gpu;
 mod supersample;
 
 use mandelbrot::{
-    ColorBands, Coordinate, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit, RenderOptions, Renderer,
-    Shading, Viewport,
+    ColorBands, Coordinate, Light, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit, RenderOptions,
+    Renderer, Shading, Viewport, parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -22,23 +22,50 @@ fn viewport(x: &str, y: &str, zoom: f64) -> Result<Viewport, JsError> {
     })
 }
 
-fn options(
-    width: u32,
-    height: u32,
-    max_iterations: u32,
-    normal_shading: bool,
-    palette: &str,
-) -> RenderOptions {
+fn options(width: u32, height: u32, max_iterations: u32, coloring: RenderOptions) -> RenderOptions {
     RenderOptions {
         width,
         height,
         max_iterations: max_iterations as usize,
-        shading: if normal_shading {
-            Shading::Normal
-        } else {
-            Shading::Flat
-        },
-        palette: Palette::from_name(palette).unwrap_or_default(),
+        ..coloring
+    }
+}
+
+/// How to color a render. Functions that take one use it up.
+#[wasm_bindgen]
+pub struct Coloring(RenderOptions);
+
+#[wasm_bindgen]
+impl Coloring {
+    /// `palette` and `interior` are as in [`Palette`] and [`parse_color`]. What they do not allow
+    /// is left at its default.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        palette: &str,
+        interior: &str,
+        normal_shading: bool,
+        light_angle: f64,
+        light_strength: f64,
+        density: f64,
+        shift: f64,
+    ) -> Self {
+        let default = RenderOptions::default();
+        Self(RenderOptions {
+            palette: palette.parse().unwrap_or(default.palette),
+            interior: parse_color(interior).unwrap_or(default.interior),
+            shading: if normal_shading {
+                Shading::Normal
+            } else {
+                Shading::Flat
+            },
+            light: Light {
+                angle: light_angle,
+                strength: light_strength,
+            },
+            density,
+            shift,
+            ..default
+        })
     }
 }
 
@@ -155,15 +182,14 @@ pub fn render_rows_rgba(
     width: u32,
     height: u32,
     max_iterations: u32,
-    normal_shading: bool,
-    palette: &str,
+    coloring: Coloring,
     first_row: u32,
     row_count: u32,
     band_scale: f64,
     band_phase: f64,
 ) -> Result<Vec<u8>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
-    let opts = options(width, height, max_iterations, normal_shading, palette);
+    let opts = options(width, height, max_iterations, coloring.0);
     let bands = ColorBands {
         scale: band_scale,
         phase: band_phase,
@@ -202,7 +228,18 @@ pub fn render_escapes(
     band_phase: f64,
 ) -> Result<Vec<u32>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
-    let opts = options(width, height, max_iterations, normal_shading, "");
+    let shading = if normal_shading {
+        Shading::Normal
+    } else {
+        Shading::Flat
+    };
+    let opts = RenderOptions {
+        width,
+        height,
+        max_iterations: max_iterations as usize,
+        shading,
+        ..RenderOptions::default()
+    };
     let bands = ColorBands {
         scale: band_scale,
         phase: band_phase,
@@ -220,20 +257,13 @@ pub fn render_escapes(
 
 /// Colors escapes from `renderEscapes` as RGBA. Normal shading needs them rendered with it.
 #[wasm_bindgen]
-pub fn recolor(
-    escapes: &[u32],
-    normal_shading: bool,
-    palette: &str,
-    band_scale: f64,
-    band_phase: f64,
-) -> Vec<u8> {
+pub fn recolor(escapes: &[u32], coloring: Coloring, band_scale: f64, band_phase: f64) -> Vec<u8> {
     let bands = ColorBands {
         scale: band_scale,
         phase: band_phase,
     };
     let (escapes, _) = escapes.as_chunks();
-    let opts = options(0, 0, 0, normal_shading, palette);
-    mandelbrot::recolor(escapes, bands, opts.palette, opts.shading)
+    mandelbrot::recolor(escapes, bands, &coloring.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -246,15 +276,14 @@ pub fn render_pixels(
     height: u32,
     samples: u32,
     max_iterations: u32,
-    normal_shading: bool,
-    palette: &str,
+    coloring: Coloring,
     pixels: Vec<u32>,
     round: u32,
     band_scale: f64,
     band_phase: f64,
 ) -> Result<Vec<u8>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
-    let opts = options(width, height, max_iterations, normal_shading, palette);
+    let opts = options(width, height, max_iterations, coloring.0);
     let samples = samples.max(1);
     let bands = ColorBands {
         scale: band_scale,
@@ -280,9 +309,14 @@ pub fn refine_pixels(rgba: &[u8], width: u32, height: u32) -> Vec<u32> {
 
 #[wasm_bindgen(js_name = paletteNames)]
 pub fn palette_names() -> Vec<String> {
-    Palette::ALL
-        .map(|palette| palette.name().to_string())
-        .to_vec()
+    Palette::BUILT_IN.map(|(name, _)| name.to_string()).to_vec()
+}
+
+/// The palette's shortest text form, or nothing if it is not one.
+#[wasm_bindgen(js_name = normalizePalette)]
+pub fn normalize_palette(text: &str) -> Option<String> {
+    let palette: Palette = text.parse().ok()?;
+    Some(palette.to_string())
 }
 
 #[wasm_bindgen(js_name = presetNames)]

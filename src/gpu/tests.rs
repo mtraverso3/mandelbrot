@@ -1,6 +1,7 @@
 use super::*;
 use crate::recolor::PACKED_INTERIOR;
-use crate::{Palette, RenderOptions, Viewport, preset, render};
+use crate::render::colorings;
+use crate::{RenderOptions, Viewport, preset, render};
 
 /// A renderer of its own for each test, on a device they share: the Vulkan loader can crash when
 /// one thread opens or closes a device while another uses its own.
@@ -77,7 +78,7 @@ fn assert_variant_close_to_exact(
         height: 64,
         max_iterations,
         shading: Shading::Normal,
-        palette: Palette::Classic,
+        ..RenderOptions::default()
     };
     let renderer = Renderer::new(&view, &opts);
     let mut variant = Variant::new(&renderer);
@@ -155,7 +156,7 @@ fn bands_and_slices_match_a_single_dispatch() {
         height: 23,
         max_iterations: 400,
         shading: Shading::Normal,
-        palette: Palette::Classic,
+        ..RenderOptions::default()
     };
     let renderer = Renderer::new(&Viewport::from_f64(-0.7453, 0.1127, 150.0), &opts);
     let whole = Chunking {
@@ -186,7 +187,7 @@ fn points_on_the_grid_match_the_render() {
             height: 23,
             max_iterations: 400,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let view = Viewport {
             zoom,
@@ -228,7 +229,7 @@ fn views_too_large_for_the_gpu_are_refused() {
         height: 8,
         max_iterations: points as usize,
         shading: Shading::Flat,
-        palette: Palette::Classic,
+        ..RenderOptions::default()
     };
     let result = gpu.render(&Viewport::from_f64(-0.1, 0.1, 1e3), &opts);
     assert!(matches!(result, Err(GpuError::TooLarge(_))));
@@ -281,7 +282,7 @@ fn deep_view_inside_a_minibrot_stays_interior() {
         height: 24,
         max_iterations: 3000,
         shading: Shading::Normal,
-        palette: Palette::Classic,
+        ..RenderOptions::default()
     };
     let renderer = Renderer::new(&view, &opts);
     assert!(exact_escapes(&renderer).iter().all(Option::is_none));
@@ -299,7 +300,7 @@ fn shading_does_not_change_escapes() {
                 height: 48,
                 max_iterations: 4000,
                 shading,
-                palette: Palette::Classic,
+                ..RenderOptions::default()
             };
             let renderer = Renderer::new(&view, &opts);
             escapes(&gpu, &renderer, Variant::new(&renderer))
@@ -317,7 +318,7 @@ fn render_produces_requested_dimensions() {
             height,
             max_iterations: 50,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let img = gpu.render(&Viewport::from_f64(-0.75, 0.0, 1.0), &opts);
         assert_eq!(img.unwrap().dimensions(), (width, height));
@@ -329,20 +330,18 @@ fn render_produces_requested_dimensions() {
 #[test]
 fn colors_match_the_cpu() {
     let gpu = gpu_renderer();
-    let cases = [
-        (preset("mandelbrot").unwrap(), Shading::Normal),
-        (preset("mandelbrot").unwrap(), Shading::Flat),
-        (Viewport::from_f64(0.2501, 0.0, 1e3), Shading::Normal),
+    let views = [
+        preset("mandelbrot").unwrap(),
+        Viewport::from_f64(0.2501, 0.0, 1e3),
     ];
-    for palette in Palette::ALL {
-        for (view, shading) in &cases {
-            let opts = RenderOptions {
-                width: 96,
-                height: 64,
-                max_iterations: 1500,
-                shading: *shading,
-                palette,
-            };
+    let opts = RenderOptions {
+        width: 96,
+        height: 64,
+        max_iterations: 1500,
+        ..RenderOptions::default()
+    };
+    for opts in colorings(opts) {
+        for view in &views {
             let (cpu, gpu) = (render(view, &opts), gpu.render(view, &opts).unwrap());
             let differing = cpu
                 .pixels()
@@ -352,8 +351,10 @@ fn colors_match_the_cpu() {
             let pixels = (opts.width * opts.height) as usize;
             assert!(
                 differing * 100 <= pixels,
-                "{differing}/{pixels} pixels differ at zoom {:e}, {shading:?}, {palette:?}",
-                view.zoom
+                "{differing}/{pixels} pixels differ at zoom {:e}, {}, {:?}",
+                view.zoom,
+                opts.palette,
+                opts.shading
             );
         }
     }
@@ -558,7 +559,7 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
                 height: 48,
                 max_iterations: 1,
                 shading: Shading::Flat,
-                palette: Palette::Classic,
+                ..RenderOptions::default()
             };
             let renderer = Renderer::unprobed_for_gpu(&view, &opts, None).of_probe();
             let actual = samples(&gpu, &renderer, Variant::new(&renderer), CHUNKING);
@@ -616,23 +617,16 @@ fn recolored_escapes_match_a_fresh_render() {
         let escaped = escapes.iter().filter(|&&e| e != PACKED_INTERIOR).count();
         assert!(escaped * 4 > escapes.len(), "zoom {:e}", view.zoom);
 
-        for palette in Palette::ALL {
-            for shading in [Shading::Flat, Shading::Normal] {
-                let opts = RenderOptions {
-                    palette,
-                    shading,
-                    ..opts
-                };
-                let fresh = gpu.render(&view, &opts).unwrap();
-                let recolored = crate::recolor(&escapes, renderer.color_bands(), palette, shading);
-                for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
-                    let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
-                    assert!(
-                        close,
-                        "pixel {i} at zoom {:e}, {palette:?}, {shading:?}: {a:?}, {b:?}",
-                        view.zoom
-                    );
-                }
+        for opts in colorings(opts) {
+            let fresh = gpu.render(&view, &opts).unwrap();
+            let recolored = crate::recolor(&escapes, renderer.color_bands(), &opts);
+            for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
+                let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
+                assert!(
+                    close,
+                    "pixel {i} at zoom {:e}, {}, {:?}: {a:?}, {b:?}",
+                    view.zoom, opts.palette, opts.shading
+                );
             }
         }
     }

@@ -1,9 +1,9 @@
 use clap::builder::PossibleValuesParser;
 use clap::{Args, Parser, Subcommand};
-use image::{ImageFormat, ImageResult, RgbImage};
+use image::{ImageFormat, ImageResult, Rgb, RgbImage};
 use mandelbrot::{
-    Coordinate, MAX_ZOOM, PRESETS, Palette, RenderOptions, Renderer, Shading, Viewport, downsample,
-    preset, render,
+    Coordinate, Light, MAX_ZOOM, PRESETS, Palette, RenderOptions, Renderer, Shading, Viewport,
+    downsample, parse_color, preset, render,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,9 +44,30 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = RenderOptions::default().shading)]
     shading: Shading,
 
-    /// Color palette
-    #[arg(long, global = true, value_enum, default_value_t = RenderOptions::default().palette)]
+    /// Color palette: classic, fire, ocean, mono, sunset, or up to 16 hex colors to cycle through,
+    /// like 000764-ffffff-ffaa00, each with an optional position from 0 to 9999, like ffffff_2500
+    #[arg(long, global = true, default_value_t = RenderOptions::default().palette)]
     palette: Palette,
+
+    /// How fast the colors change across the image, as a multiple of the usual
+    #[arg(long, global = true, default_value_t = 1.0, value_parser = positive)]
+    density: f64,
+
+    /// How far to move the colors along the palette, where 1 is once around
+    #[arg(long, global = true, default_value_t = 0.0, allow_negative_numbers = true, value_parser = finite)]
+    shift: f64,
+
+    /// Color of the points in the set, in hex
+    #[arg(long, global = true, default_value = "ffffff", value_parser = color)]
+    interior: Rgb<u8>,
+
+    /// Direction the light comes from, in degrees clockwise from the right
+    #[arg(long, global = true, default_value_t = Light::default().angle, allow_negative_numbers = true, value_parser = finite)]
+    light_angle: f64,
+
+    /// Strength of the light's shadows, from 0 to 1
+    #[arg(long, global = true, default_value_t = Light::default().strength, value_parser = fraction)]
+    light_strength: f64,
 
     /// Render on the GPU (requires the `gpu` feature)
     #[arg(long, global = true)]
@@ -110,6 +131,26 @@ fn positive(value: &str) -> Result<f64, String> {
         Ok(_) => Err("must be a positive number".into()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn finite(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) => Err("must be finite".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn fraction(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(v) if (0.0..=1.0).contains(&v) => Ok(v),
+        Ok(_) => Err("must be from 0 to 1".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn color(value: &str) -> Result<Rgb<u8>, String> {
+    parse_color(value).ok_or_else(|| "expected six hex digits, like ffaa00".into())
 }
 
 fn resized_path(output: &Path) -> PathBuf {
@@ -195,6 +236,13 @@ fn run(cli: &Cli, view: &Viewport, start: Instant) -> Result<(), String> {
         height: cli.height,
         shading: cli.shading,
         palette: cli.palette,
+        interior: cli.interior,
+        light: Light {
+            angle: cli.light_angle,
+            strength: cli.light_strength,
+        },
+        density: cli.density,
+        shift: cli.shift,
         ..RenderOptions::default()
     };
     let (img, iterations) = match cli.iterations {

@@ -23,11 +23,16 @@ struct Params {
     pixel_exponent: i32,
     use_points: u32,
     pack_escapes: u32,
+    stops: u32,
+    ambient_light: f32,
+    light_boost: f32,
     // The main cardioid's and period-2 bulb's equations expanded around the reference,
     // so each pixel only adds small terms in its offset: see `in_main_cardioid_or_bulb`
     cardioid: vec4<f32>,
     bulb: vec4<f32>,
     // RGB, 0-255
+    interior: vec4<f32>,
+    // Each stop's color, then its position in the cycle
     palette: array<vec4<f32>, 16>,
 }
 

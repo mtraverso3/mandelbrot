@@ -1,4 +1,4 @@
-use crate::{bands, options, supersample, viewport};
+use crate::{Coloring, bands, options, supersample, viewport};
 use mandelbrot::{
     ColorBands, GpuCanvas, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer,
 };
@@ -170,8 +170,7 @@ impl GpuViewer {
         width: u32,
         height: u32,
         max_iterations: u32,
-        normal_shading: bool,
-        palette: &str,
+        coloring: Coloring,
         band_scale: f64,
         band_phase: f64,
         part: &[u32],
@@ -183,7 +182,7 @@ impl GpuViewer {
             phase: band_phase,
         };
         let view = viewport(center_x, center_y, zoom)?;
-        let opts = options(width, height, max_iterations, normal_shading, palette);
+        let opts = options(width, height, max_iterations, coloring.0);
         let &[left, top, part_width, part_height] = part else {
             return Err(JsError::new("a part has four numbers"));
         };
@@ -229,8 +228,7 @@ impl GpuViewer {
         width: u32,
         height: u32,
         max_iterations: u32,
-        normal_shading: bool,
-        palette: &str,
+        coloring: Coloring,
         band_scale: f64,
         band_phase: f64,
         on_drawn: js_sys::Function,
@@ -240,7 +238,7 @@ impl GpuViewer {
             phase: band_phase,
         };
         let view = viewport(center_x, center_y, zoom)?;
-        let opts = options(width, height, max_iterations, normal_shading, palette);
+        let opts = options(width, height, max_iterations, coloring.0);
         let canvas = self.inner.canvas.borrow().clone();
         let canvas = canvas.ok_or_else(|| JsError::new("there is no canvas to draw to"))?;
         self.cancel();
@@ -277,8 +275,7 @@ impl GpuViewer {
         height: u32,
         samples: u32,
         max_iterations: u32,
-        normal_shading: bool,
-        palette: &str,
+        coloring: Coloring,
         band_scale: f64,
         band_phase: f64,
         pixels: Vec<u32>,
@@ -290,7 +287,7 @@ impl GpuViewer {
             phase: band_phase,
         };
         let view = viewport(center_x, center_y, zoom)?;
-        let opts = options(width, height, max_iterations, normal_shading, palette);
+        let opts = options(width, height, max_iterations, coloring.0);
         let samples = samples.max(1);
         let per_pixel = (samples * samples) as usize;
         self.cancel();

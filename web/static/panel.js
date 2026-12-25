@@ -20,8 +20,8 @@ export function updateControls(state, devices) {
     const preset = presetFor(state.preset);
     const atPreset = preset.x === view.x && preset.y === view.y && preset.zoom === view.zoom;
     $('preset').value = atPreset ? state.preset : 'custom';
-    $('shading').value = state.shading;
-    $('palette').value = state.palette;
+    $('shading').value = state.colors.shading;
+    $('palette').value = state.colors.palette;
     const gpuOption = $('backend').options[0];
     gpuOption.disabled = devices.gpu === null;
     gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : `GPU${devices.gpu ? ` · ${devices.gpu}` : ''}`;
@@ -117,7 +117,7 @@ export function setupControls(state, host) {
         host.goToPreset();
     });
     $('shading').addEventListener('change', (event) => {
-        state.shading = event.target.value;
+        state.colors = { ...state.colors, shading: event.target.value };
         host.writeUrl(false);
         host.updateColors();
     });
@@ -126,7 +126,7 @@ export function setupControls(state, host) {
         paletteSelect.add(new Option(name[0].toUpperCase() + name.slice(1), name));
     }
     paletteSelect.addEventListener('change', () => {
-        state.palette = paletteSelect.value;
+        state.colors = { ...state.colors, palette: paletteSelect.value };
         host.writeUrl(false);
         host.updateColors();
     });

@@ -2,7 +2,7 @@
 
 use super::{GpuError, GpuRenderer, Output};
 use crate::ReferenceOrbit;
-use crate::color::PALETTE_SIZE;
+use crate::color::{CYCLE, MAX_STOPS, STOP_UNITS};
 use crate::perturbation::fixed_to_f64;
 use crate::render::{PERTURBATION_ZOOM, Renderer, Shading};
 use bytemuck::{Pod, Zeroable};
@@ -39,10 +39,14 @@ pub(super) struct Params {
     pixel_exponent: i32,
     pub(super) use_points: u32,
     pack_escapes: u32,
-    _padding: u32,
+    stops: u32,
+    ambient_light: f32,
+    light_boost: f32,
+    _padding: [u32; 2],
     cardioid: [f32; 4],
     bulb: [f32; 4],
-    palette: [[f32; 4]; PALETTE_SIZE],
+    interior: [f32; 4],
+    palette: [[f32; 4]; MAX_STOPS],
 }
 
 impl Params {
@@ -55,9 +59,16 @@ impl Params {
     ) -> Self {
         let opts = renderer.options();
         let view = renderer.view();
-        let bands = renderer.color_bands();
+        let bands = renderer.drawn_bands();
         let (band_scale, band_phase) = (bands.scale, bands.phase);
-        let light = renderer.light();
+        let shader = renderer.shader();
+        let light = shader.direction;
+        let [red, green, blue] = opts.interior.0.map(f32::from);
+        let mut palette = [[0.0; 4]; MAX_STOPS];
+        for (entry, stop) in palette.iter_mut().zip(opts.palette.stops()) {
+            let [r, g, b] = stop.color.map(f32::from);
+            *entry = [r, g, b, stop.at as f32 * (CYCLE as f32 / STOP_UNITS as f32)];
+        }
         let (pixel_mantissa, pixel_exponent) = split(renderer.pixel_size());
         let (left, top) = renderer.origin();
         let (cardioid, bulb) = bulb_terms(orbit);
@@ -79,19 +90,20 @@ impl Params {
             normal_shading: (opts.shading == Shading::Normal) as u32,
             light: [light.0 as f32, light.1 as f32],
             inv_band_scale: (1.0 / band_scale) as f32,
-            band_cycle: (ITERATION_BLOCK / band_scale).rem_euclid(PALETTE_SIZE as f64) as f32,
-            band_phase: band_phase.rem_euclid(PALETTE_SIZE as f64) as f32,
+            band_cycle: (ITERATION_BLOCK / band_scale).rem_euclid(CYCLE) as f32,
+            band_phase: band_phase.rem_euclid(CYCLE) as f32,
             pixel_mantissa,
             pixel_exponent,
             use_points: 0,
             pack_escapes: (output == Output::RgbaAndEscapes) as u32,
-            _padding: 0,
+            stops: opts.palette.stops().len() as u32,
+            ambient_light: shader.ambient as f32,
+            light_boost: shader.boost as f32,
+            _padding: [0; 2],
             cardioid,
             bulb,
-            palette: opts
-                .palette
-                .colors()
-                .map(|[r, g, b]| [r as f32, g as f32, b as f32, 0.0]),
+            interior: [red, green, blue, 0.0],
+            palette,
         }
     }
 }
