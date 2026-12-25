@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798198458330,
+  "lastUpdate": 1798198881509,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -6162,6 +6162,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.38",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 87.70 ms, max 89.07 ms, 12 samples; Intel(R) Xeon(R) 6975P-C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "fa2ad07b4347b07ace7a5cbde6b4d83771a92ab3",
+          "message": "Test falling back to the CPU with a view that is still too large\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T03:38:47-08:00",
+          "tree_id": "756eb732936615bda8a0513ea5ba90e846dac98e",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/fa2ad07b4347b07ace7a5cbde6b4d83771a92ab3"
+        },
+        "date": 1798198881021,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 38.54,
+            "range": "± 2.96",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 37.14 ms, max 50.76 ms, 26 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 33.78,
+            "range": "± 0.84",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 33.50 ms, max 36.96 ms, 30 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 503.06,
+            "range": "± 2.61",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 496.98 ms, max 504.08 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 532.47,
+            "range": "± 16.03",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 521.77 ms, max 564.70 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 465.8,
+            "range": "± 2.64",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 463.97 ms, max 470.65 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 323.82,
+            "range": "± 3.02",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 318.62 ms, max 326.79 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 87.82,
+            "range": "± 0.52",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 86.80 ms, max 88.56 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 498.34,
+            "range": "± 9.85",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 479.21 ms, max 501.51 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 335.73,
+            "range": "± 1.68",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 335.66 ms, max 339.25 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 82.92,
+            "range": "± 0.95",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 81.17 ms, max 85.27 ms, 13 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 40.47,
+            "range": "± 0.97",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 40.24 ms, max 45.21 ms, 25 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 67.02,
+            "range": "± 1.06",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 65.82 ms, max 69.43 ms, 15 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 7.83,
+            "range": "± 0.32",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 7.53 ms, max 9.70 ms, 50 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 63.75,
+            "range": "± 1.2",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 62.49 ms, max 67.71 ms, 16 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
