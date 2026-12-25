@@ -53,6 +53,7 @@
             <h1>Mandelbrot Explorer</h1>
             <button id="toggle-help" type="button" aria-expanded="false" aria-controls="help" title="How to get around">?</button>
             <button id="toggle-panel" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide controls">–</button>
+            <button id="quick" type="button">Zoom out</button>
         </header>
         <div id="panel-body">
             <div id="help" hidden>
@@ -196,7 +197,7 @@
             <details id="settings" name="section">
                 <summary>Settings</summary>
                 <div class="section">
-                    <label class="checkbox" title="J"><input id="toggle-julia" type="checkbox"> Show Julia set at the pointer</label>
+                    <label class="checkbox" title="J"><input id="toggle-julia" type="checkbox"> Show Julia set</label>
                     <label>Zoom speed
                         <select id="zoom-speed">
                             <option value="0.35">Slow</option>
@@ -259,7 +260,10 @@
         <a href="https://mtraverso.net" target="_blank" rel="noopener">mtraverso.net</a>
     </div>
 
-    <p id="error" hidden></p>
+    <div id="error" role="alert" hidden>
+        <span id="error-text"></span>
+        <button id="close-error" type="button">Close</button>
+    </div>
 
     <script type="module" src="main.js"></script>
 </body>

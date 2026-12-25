@@ -13,9 +13,8 @@ const MAX_CANVAS_SIDE = 16384;
 const $ = (id) => document.getElementById(id);
 
 export function showError(message) {
-    const error = $('error');
-    error.textContent = message;
-    error.hidden = false;
+    $('error-text').textContent = message;
+    $('error').hidden = false;
 }
 
 export function updateControls(state, devices) {
@@ -74,6 +73,7 @@ export const zoomSpeed = () => Number($('zoom-speed').value);
 export function showAutoZoom(active) {
     $('autozoom').textContent = active ? 'Stop zooming' : 'Auto zoom';
     $('autozoom').setAttribute('aria-pressed', String(active));
+    $('quick').textContent = active ? 'Stop zooming' : 'Zoom out';
 }
 
 const NOTE_MS = 2000;
@@ -139,8 +139,8 @@ export function updateExportScales({ width, height }) {
 function setPanelCollapsed(collapsed) {
     const toggle = $('toggle-panel');
     $('panel').classList.toggle('collapsed', collapsed);
-    toggle.textContent = collapsed ? '+' : '–';
-    toggle.title = collapsed ? 'Show controls' : 'Hide controls';
+    toggle.textContent = collapsed ? 'Menu' : '–';
+    toggle.title = collapsed ? '' : 'Hide controls';
     toggle.setAttribute('aria-expanded', String(!collapsed));
 }
 
@@ -210,6 +210,14 @@ export function setupControls(state, host) {
         if (refineIdle.checked) host.render();
     });
     $('zoom-out').addEventListener('click', () => host.zoomOut());
+    // Stands in for the two buttons needed most while the panel is hidden
+    $('quick').addEventListener('click', () => {
+        if ($('autozoom').getAttribute('aria-pressed') === 'true') host.toggleAutoZoom();
+        else host.zoomOut();
+    });
+    $('close-error').addEventListener('click', () => {
+        $('error').hidden = true;
+    });
     $('reset').addEventListener('click', () => host.goToPreset());
     $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
     $('make-video').addEventListener('click', () => host.toggleVideo());
@@ -226,7 +234,7 @@ export function setupControls(state, host) {
     $('toggle-panel').addEventListener('click', () => {
         setPanelCollapsed(!$('panel').classList.contains('collapsed'));
     });
-    setPanelCollapsed(window.matchMedia('(max-width: 600px)').matches);
+    setPanelCollapsed(window.matchMedia('(max-width: 600px), (max-height: 500px)').matches);
     for (const details of document.querySelectorAll('#panel details')) {
         const key = `open-${details.id}`;
         try {

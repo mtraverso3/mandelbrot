@@ -326,6 +326,64 @@ for (const gpu of [false, true]) {
             assert.notDeepEqual(await pixels(page), start);
         });
 
+        test('glides into a click, as one step of the history', async () => {
+            const page = await viewer.open('#p=seahorse-spiral');
+            const before = page.url();
+            const zoom = await page.textContent('#zoom');
+            const start = await pixels(page);
+            await page.mouse.click(200, 120);
+            await page.waitForURL((now) => now.href !== before);
+            await finished(page);
+            await assertDraws(page);
+            assert.notDeepEqual(await pixels(page), start);
+            assert.notEqual(await page.textContent('#zoom'), zoom);
+            await page.goBack();
+            assert.equal(await page.textContent('#zoom'), zoom);
+            assert.deepEqual(page.errors, []);
+        });
+
+        test('keeps the shortcuts working after a click on a button', async () => {
+            const page = await viewer.open('#p=spirals');
+            await page.setViewportSize({ width: 700, height: 600 });
+            await page.click('#toggle-panel');
+            await page.click('#toggle-help');
+            const shown = () => page.textContent('#zoom');
+            const zoom = await shown();
+            await page.keyboard.press('+');
+            assert.notEqual(await shown(), zoom);
+            await page.focus('#colors summary');
+            await page.keyboard.press(' ');
+            assert.ok(await page.isVisible('#palette'), 'space opens the section');
+            assert.equal(await page.getAttribute('#autozoom', 'aria-pressed'), 'false');
+        });
+
+        test('zooms out, or stops zooming, without opening the menu', async () => {
+            const page = await viewer.open('#p=spirals');
+            const shown = () => page.textContent('#zoom');
+            const zoom = await shown();
+            assert.ok(await page.isHidden('#panel-body'));
+            await page.click('#quick');
+            assert.notEqual(await shown(), zoom);
+            await finished(page);
+            await page.evaluate(() => document.querySelector('#autozoom').click());
+            assert.equal(await page.textContent('#quick'), 'Stop zooming');
+            await page.click('#quick');
+            assert.equal(await page.getAttribute('#autozoom', 'aria-pressed'), 'false');
+            assert.equal(await page.textContent('#quick'), 'Zoom out');
+            assert.deepEqual(page.errors, []);
+        });
+
+        test('closes an error', async () => {
+            const page = await viewer.open('#p=spirals');
+            await page.evaluate(() => {
+                navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+                document.querySelector('#copy-link').click();
+            });
+            await page.waitForSelector('#error:not([hidden])');
+            await page.click('#close-error');
+            assert.ok(await page.isHidden('#error'));
+        });
+
         test('saves, names, opens and removes places', async () => {
             const page = await viewer.open('#p=spirals&c=ocean');
             await page.setViewportSize({ width: 320, height: 480 });
