@@ -209,6 +209,31 @@ for (const gpu of [false, true]) {
             assert.notDeepEqual(await pixels(page), start);
         });
 
+        test('flies to a minibrot, and back', async () => {
+            const page = await viewer.open('#p=elephant-valley');
+            const zoom = () => Number(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'));
+            const start = zoom();
+            const seen = new Set();
+            await page.exposeFunction('sawZoom', (text) => seen.add(text));
+            await page.evaluate(() => {
+                new MutationObserver(() => window.sawZoom(document.querySelector('#zoom').textContent))
+                    .observe(document.querySelector('#zoom'), { childList: true });
+            });
+            await page.keyboard.press('m');
+            await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'true');
+            await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'false');
+            await finished(page);
+            await page.waitForTimeout(600);
+            assert.ok(zoom() > 10 * start, `zoom ${zoom()}`);
+            assert.ok(seen.size > 4, 'zooms in gradually');
+            const rgba = await pixels(page);
+            const center = 4 * (80 * 240 + 120);
+            assert.deepEqual([...rgba.slice(center, center + 3)], [255, 255, 255]);
+            await assertDraws(page);
+            await page.goBack();
+            assert.equal(zoom(), start);
+        });
+
         test('renders only the uncovered parts when panning', async () => {
             for (const antialias of ['1', '2']) {
                 const page = await viewer.open('#p=seahorse-spiral', { antialias });

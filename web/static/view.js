@@ -40,6 +40,14 @@ export function rectIn(source, view, size) {
     };
 }
 
+// Whether zooming in from `view` leads to `target`: it is deeper, with its center on screen
+export function leadsTo(view, target, size) {
+    const pixel = pixelSize(view, size);
+    return target.zoom > view.zoom
+        && Math.abs(difference(target.x, view.x)) < (pixel * size.width) / 2
+        && Math.abs(difference(target.y, view.y)) < (pixel * size.height) / 2;
+}
+
 export function presetFor(name) {
     const view = presetView(name);
     return view && { x: view[0], y: view[1], zoom: Number(view[2]) };

@@ -15,7 +15,7 @@ const HELD_ZOOM = 2 ** (1 / 8);
 
 /**
  * Moves the view with the mouse, fingers and keyboard on `canvas`. `host` connects them to the
- * page: `view()`, `navigate(view)`, `goToPreset()`, `autoZoom`, a `createAutoZoom`,
+ * page: `view()`, `navigate(view)`, `goToPreset()`, `findMinibrot()`, `autoZoom`, a `createAutoZoom`,
  * and `toggleAutoZoom()`; and for moving many times in a row, `move(view, { push, glide })`
  * and `writeUrl(push)`.
  */
@@ -226,6 +226,8 @@ function setupKeyboard(canvas, host) {
             go(zoomAt(host.view(), canvas, width / 2, height / 2, 1 / zoom));
         } else if (event.key === 'r' || event.key === 'R') {
             host.goToPreset();
+        } else if (event.key === 'm' || event.key === 'M') {
+            host.findMinibrot();
         } else if (event.key === ' ') {
             host.toggleAutoZoom();
         } else {

@@ -3,6 +3,7 @@ mod color;
 mod coordinate;
 #[cfg(feature = "gpu")]
 mod gpu;
+mod nucleus;
 mod perturbation;
 mod recolor;
 mod render;
@@ -14,6 +15,7 @@ pub use coordinate::{Coordinate, ParseCoordinateError};
 pub use gpu::GpuCanvas;
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuError, GpuRenderer};
+pub use nucleus::{Minibrot, find_minibrot};
 pub use perturbation::ReferenceOrbit;
 pub use recolor::{PackedEscape, recolor};
 pub use render::{

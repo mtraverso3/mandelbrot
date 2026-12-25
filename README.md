@@ -60,7 +60,7 @@ range of 32-bit floats carried with a separate exponent.
 ## Web Viewer
 [mandelbrot.mtraverso.net](https://mandelbrot.mtraverso.net) runs the same renderer compiled to
 WebAssembly, on the GPU through WebGPU or across Web Workers otherwise. It supports panning by drag, zooming by
-click, scroll, Shift+drag or pinch, supersampled anti-aliasing, an infinite auto zoom, sharing views by URL, a color editor with
+click, scroll, Shift+drag or pinch, supersampled anti-aliasing, an infinite auto zoom, flights to the nearest minibrot, sharing views by URL, a color editor with
 color cycling, and high-resolution PNG downloads.
 
 To run it locally, see [`web/build.sh`](web/build.sh), then serve `dist/` with any static file

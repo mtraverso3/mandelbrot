@@ -33,6 +33,10 @@ const COVER_MARGIN = 0.9;
 const BLEND = 4;
 // Seconds for the zoom rate to settle, so it eases in and out of speed changes and stalls
 const EASE_SECONDS = 0.5;
+// In doublings per second, so easing towards the end of the zoom arrives there
+const SLOWEST = 0.25;
+// Flights to a destination go faster than the chosen speed to take no longer than this
+const FLIGHT_SECONDS = 10;
 const DETAIL_COLUMNS = 64;
 const SEARCH_RADIUS = 0.15;
 // Interior is white; next to it escapes take the most iterations, so steering avoids it
@@ -49,7 +53,7 @@ const UI_INTERVAL_MS = 250;
  * `finished()`, `renderKeyframe(view, width, height, chooseIterations)`, `rectIn(source, view)`, `clear()`,
  * `drawFrom(source, view, alpha)`, `keyframeScale()` at most, `lastRenderSeconds()` of the
  * last full render at the canvas size, `speed()`, `onChange(active)` and
- * `onEnd()`, called on reaching the deepest zoom.
+ * `onEnd(destination)`, called on reaching the deepest zoom, or the destination of a flight.
  */
 export function createAutoZoom(host) {
     let active = false;
@@ -69,6 +73,12 @@ export function createAutoZoom(host) {
     let scale = 1;
     let rate = 0;
     let rendered = 0;
+    // The view a flight ends at, or null to zoom on and on
+    let destination = null;
+    let flightSpeed = 0;
+
+    const end = () => destination?.zoom ?? maxZoom();
+    const speed = () => Math.max(host.speed(), flightSpeed);
 
     function segmentAt(z) {
         return path.findLast((segment) => segment.zoom <= z) ?? path[0];
@@ -136,7 +146,7 @@ export function createAutoZoom(host) {
 
     // Scales keyframes so they take about as long to render as the zoom takes to double
     function keyframeScale(seconds, current = 1) {
-        const budget = 1 / host.speed();
+        const budget = 1 / speed();
         const scale = seconds > 0 ? current * Math.sqrt(budget / seconds) : host.keyframeScale();
         return Math.min(Math.max(scale, MIN_KEYFRAME_SCALE), host.keyframeScale());
     }
@@ -174,10 +184,11 @@ export function createAutoZoom(host) {
         const dt = Math.min((time - lastTime) / 1000, 0.1);
         lastTime = time;
         const easing = 1 - Math.exp(-dt / EASE_SECONDS);
-        rate += (host.speed() - rate) * easing;
+        rate += (speed() - rate) * easing;
         // Eases towards where the keyframes run out, instead of stopping dead there
-        const limit = reach(Math.min(zoom * 2 ** (2 * rate * EASE_SECONDS), maxZoom()));
-        const next = Math.min(zoom * 2 ** (rate * dt), zoom * (limit / zoom) ** easing);
+        const limit = reach(Math.min(zoom * 2 ** (2 * rate * EASE_SECONDS), end()));
+        const eased = Math.max(zoom * (limit / zoom) ** easing, Math.min(zoom * 2 ** (SLOWEST * dt), limit));
+        const next = Math.min(zoom * 2 ** (rate * dt), eased);
         if (dt > 0) rate = Math.min(rate, Math.log2(next / zoom) / dt);
         const best = usable(next) ?? usable(zoom) ?? shown;
         zoom = next;
@@ -196,8 +207,8 @@ export function createAutoZoom(host) {
         host.show(view, time - lastUi > UI_INTERVAL_MS);
         if (time - lastUi > UI_INTERVAL_MS) lastUi = time;
         schedule();
-        if (zoom >= maxZoom()) {
-            host.onEnd();
+        if (zoom >= end()) {
+            host.onEnd(destination);
             return;
         }
         frameRequest = requestAnimationFrame(frame);
@@ -207,7 +218,7 @@ export function createAutoZoom(host) {
     // them, and no further than the zoom may stretch it
     function nextKeyframeZoom() {
         const deepest = keyframes.at(-1);
-        let far = Math.min(deepest ? deepest.view.zoom * AHEAD : zoom, maxZoom());
+        let far = Math.min(deepest ? deepest.view.zoom * AHEAD : zoom, end());
         if (!deepest || covers(deepest, viewAt(far))) return far;
         let near = deepest.view.zoom;
         for (let i = 0; i < 8; i++) {
@@ -220,7 +231,7 @@ export function createAutoZoom(host) {
 
     function schedule() {
         const deepest = keyframes.at(-1)?.view.zoom ?? zoom / AHEAD;
-        if (pending || deepest >= maxZoom() || deepest > zoom * AHEAD) return;
+        if (pending || deepest >= end() || deepest > zoom * AHEAD) return;
         pending = true;
         const started = epoch;
         const { width, height } = host.size();
@@ -307,13 +318,16 @@ export function createAutoZoom(host) {
         return { x, y };
     }
 
-    function start() {
+    // Zooms on and on into detail or, given a deeper view with its center on screen, flies there
+    function start(to = null) {
         if (active) return;
         active = true;
         const view = host.view();
         zoom = view.zoom;
+        destination = to;
+        flightSpeed = to ? Math.log2(to.zoom / zoom) / FLIGHT_SECONDS : 0;
         path = [];
-        aimFrom(zoom, { x: view.x, y: view.y });
+        aimFrom(zoom, to ?? view);
         const finished = host.finished();
         keyframes = finished ? [finished] : [];
         shown = keyframes[0] ?? null;
@@ -323,8 +337,8 @@ export function createAutoZoom(host) {
         rate = 0;
         rendered = 0;
         epoch++;
-        manualUntil = 0;
-        if (finished) steer(finished);
+        manualUntil = to ? Infinity : 0;
+        if (finished && !to) steer(finished);
         lastTime = lastUi = performance.now();
         frameRequest = requestAnimationFrame(frame);
         host.onChange(true);
@@ -342,6 +356,8 @@ export function createAutoZoom(host) {
 
     // Heads for a point of the canvas instead, for a while
     function retarget(px, py) {
+        destination = null;
+        flightSpeed = 0;
         const view = viewAt(zoom);
         const { width, height } = host.size();
         const size = host.pixelSize(view);

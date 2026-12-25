@@ -3,13 +3,14 @@ import { createAutoZoom } from './autozoom.js';
 import { showShift } from './colorpanel.js';
 import { DEFAULT_COLORS } from './colors.js';
 import { createCycle } from './cycle.js';
+import { findMinibrot as searchMinibrot } from './finder.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
 import { createMotion } from './motion.js';
 import * as panel from './panel.js';
 import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
 import * as url from './url.js';
-import { pixelSize, presetFor, rectIn, zoomAt } from './view.js';
+import { leadsTo, pixelSize, presetFor, rectIn, zoomAt } from './view.js';
 
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
 const GPU_KEYFRAME_SCALE = 1.5;
@@ -60,8 +61,9 @@ const autoZoom = createAutoZoom({
     lastRenderSeconds: renderer.lastRenderSeconds,
     speed: panel.zoomSpeed,
     onChange: panel.showAutoZoom,
-    onEnd: () => {
+    onEnd: (destination) => {
         stopAutoZoom();
+        if (destination) state.view = destination;
         writeUrl(false);
         render();
     },
@@ -101,11 +103,15 @@ function toggleAutoZoom() {
         writeUrl(false);
         render();
     } else {
-        motion.stop();
-        renderer.keepPreview();
-        renderer.stop();
-        autoZoom.start();
+        startAutoZoom();
     }
+}
+
+function startAutoZoom(destination) {
+    motion.stop();
+    renderer.keepPreview();
+    renderer.stop();
+    autoZoom.start(destination);
 }
 
 function updateControls() {
@@ -197,6 +203,38 @@ function navigate(view) {
     render();
 }
 
+// Goes to `view` by zooming in on it where that leads there
+function flyTo(view) {
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still || !leadsTo(state.view, view, canvas)) {
+        navigate(view);
+        return;
+    }
+    // The flight updates this entry of the history, so going back returns to where it began
+    writeUrl(true);
+    startAutoZoom(view);
+}
+
+let searching = false;
+
+async function findMinibrot() {
+    if (searching) return;
+    if (autoZoom.active) toggleAutoZoom();
+    searching = true;
+    panel.showSearch('running');
+    const from = state.view;
+    let found;
+    try {
+        found = await searchMinibrot(from, canvas, state.iterations);
+    } catch (error) {
+        panel.showError(`Could not search for a minibrot: ${error.message}`);
+    }
+    searching = false;
+    const moved = state.view !== from || autoZoom.active;
+    panel.showSearch(found || moved ? 'done' : 'nothing');
+    if (found && !moved) flyTo(found);
+}
+
 // Goes to the chosen location, in colors chosen afresh
 function goToPreset() {
     state.bands = null;
@@ -239,14 +277,14 @@ async function main() {
     history.replaceState(null, '', url.hash(state));
 
     panel.setupControls(state, {
-        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom,
+        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot,
         setColors, setDensity, setCycling,
         exportImage: renderer.exportImage,
     });
     setupResize();
     setupInput(canvas, {
         view: () => state.view,
-        navigate, goToPreset, autoZoom, toggleAutoZoom,
+        navigate, goToPreset, autoZoom, toggleAutoZoom, findMinibrot,
         move, writeUrl,
     });
     await renderer.start();
