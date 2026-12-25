@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798194928811,
+  "lastUpdate": 1798195084157,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -5186,6 +5186,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.14",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 156.44 ms, max 159.38 ms, 7 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "b9cde42a62b3c167722abb718062bc1a332fd257",
+          "message": "Go on with the sampled points when raising the iteration limit\n\nChoosing the limit and color bands followed all 2,560 sampled points from\nthe start again at every limit. Points now go on from where a higher limit\ncan first make a difference, which gives exactly the same outcomes, and\nshallow views follow several points side by side.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUyc62hqzseM1mVg1gR",
+          "timestamp": "2026-12-25T02:33:25-08:00",
+          "tree_id": "4b3e80ff01e1a647080518e8381675fac333539e",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/b9cde42a62b3c167722abb718062bc1a332fd257"
+        },
+        "date": 1798195083593,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 45.81,
+            "range": "± 2.72",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 44.39 ms, max 57.44 ms, 22 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 27.43,
+            "range": "± 0.61",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 26.97 ms, max 29.41 ms, 37 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 642.29,
+            "range": "± 1.29",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 641.15 ms, max 644.79 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 410.27,
+            "range": "± 16.24",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 394.44 ms, max 436.38 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 601.97,
+            "range": "± 3.78",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 595.40 ms, max 607.30 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 418.52,
+            "range": "± 4.81",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 406.41 ms, max 418.85 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 111.31,
+            "range": "± 1.25",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 110.80 ms, max 114.96 ms, 9 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 568.39,
+            "range": "± 4.18",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 567.70 ms, max 576.90 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 336.25,
+            "range": "± 4.35",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 336.19 ms, max 345.45 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 90.27,
+            "range": "± 0.69",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 89.18 ms, max 91.09 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 41.56,
+            "range": "± 0.63",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 41.11 ms, max 43.61 ms, 24 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 69.54,
+            "range": "± 0.96",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 68.11 ms, max 71.35 ms, 15 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 9.35,
+            "range": "± 0.27",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 9.15 ms, max 10.67 ms, 50 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 71.66,
+            "range": "± 1.23",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 70.33 ms, max 75.53 ms, 14 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
