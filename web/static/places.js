@@ -96,7 +96,7 @@ export function setupPlaces(state, canvas, open) {
     show = () => {
         const places = load();
         $('places-list').replaceChildren(...places.map((place) => row(place, open)));
-        $('places-empty').hidden = places.length > 0;
+        $('places-list').hidden = places.length === 0;
     };
     $('save-place').addEventListener('click', () => {
         const preset = $('preset').value;

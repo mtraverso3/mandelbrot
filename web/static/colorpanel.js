@@ -31,7 +31,7 @@ export function updateColorControls(colors) {
     $('shading').value = shading;
     $('light-angle').value = lightAngle;
     $('light-strength').value = lightStrength;
-    for (const id of ['light-angle', 'light-strength']) $(id).disabled = shading === 'flat';
+    for (const id of ['light-angle', 'light-strength']) $(id).parentElement.hidden = shading === 'flat';
     $('interior').value = `#${interior}`;
     $('outline').value = Math.sqrt(outline);
     $('outline-color').value = `#${outlineColor}`;

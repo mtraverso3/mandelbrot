@@ -96,8 +96,8 @@ export function showSearch(state) {
 }
 
 const VIDEO_HINTS = {
-    ready: 'Zooms from the whole set into this view, in these colors.',
-    shallow: 'Zoom in first. The video goes from the whole set into the view you are at.',
+    ready: '',
+    shallow: 'Zoom in first to make a video.',
     making: 'You can go on exploring, but keep this tab open.',
     unsupported: 'This browser cannot make videos.',
 };
@@ -107,7 +107,8 @@ function updateVideoControls(view) {
     const making = videoShare !== null;
     const hint = !canMakeVideos() ? 'unsupported' : making ? 'making' : isDeepEnough(view) ? 'ready' : 'shallow';
     $('video-hint').textContent = VIDEO_HINTS[hint];
-    $('make-video').textContent = making ? `Cancel (${Math.floor(100 * videoShare)}% done)` : 'Make video';
+    $('video-hint').hidden = hint === 'ready';
+    $('make-video').textContent = making ? `Cancel, ${Math.floor(100 * videoShare)}%` : 'Make video';
     $('make-video').disabled = hint === 'shallow' || hint === 'unsupported';
     for (const id of ['video-size', 'video-seconds']) $(id).disabled = making;
 }
@@ -123,7 +124,9 @@ export function videoChoice() {
     return { width, height, seconds: Number($('video-seconds').value) };
 }
 
-export const showJulia = (shown) => $('toggle-julia').setAttribute('aria-pressed', String(shown));
+export const showJulia = (shown) => {
+    $('toggle-julia').checked = shown;
+};
 
 export function showCopied() {
     $('copy-link').textContent = 'Copied';
@@ -209,11 +212,16 @@ export function setupControls(state, host) {
     $('reset').addEventListener('click', () => host.goToPreset());
     $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
     $('make-video').addEventListener('click', () => host.toggleVideo());
-    $('toggle-julia').addEventListener('click', () => host.toggleJulia());
+    $('toggle-julia').addEventListener('change', () => host.toggleJulia());
     $('copy-link').addEventListener('click', () => host.copyLink());
     $('find-minibrot').addEventListener('click', () => host.findMinibrot());
     $('autozoom').addEventListener('click', () => host.toggleAutoZoom());
 
+    $('toggle-help').addEventListener('click', () => {
+        const help = $('help');
+        help.hidden = !help.hidden;
+        $('toggle-help').setAttribute('aria-expanded', String(!help.hidden));
+    });
     $('toggle-panel').addEventListener('click', () => {
         setPanelCollapsed(!$('panel').classList.contains('collapsed'));
     });
@@ -224,6 +232,7 @@ export function setupControls(state, host) {
             details.open = localStorage.getItem(key) === 'true';
         } catch {}
         details.addEventListener('toggle', () => {
+            if (details.open) details.scrollIntoView({ block: 'nearest' });
             try {
                 localStorage.setItem(key, String(details.open));
             } catch {}
