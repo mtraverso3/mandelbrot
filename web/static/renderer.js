@@ -1,6 +1,6 @@
 import { canKeepBands } from './bands.js';
 import { toColoring, tracksDerivative } from './colors.js';
-import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
+import { View, chooseBands, difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { createPainter } from './painter.js';
 import { formatZoom, shorten } from './view.js';
 import { compileWasm } from './wasm.js';
@@ -13,6 +13,10 @@ const GPU_START_TIMEOUT_MS = 5000;
 const WORKER_COUNT = Math.min(navigator.hardwareConcurrency || 4, 16);
 // Waits before loading a worker again, long enough in all to outlast the site's 10 s rate limit
 const WORKER_RETRY_MS = [1000, 3000, 8000];
+// The first limit tried when choosing one, as in RenderOptions::default
+const FIRST_LIMIT = 1500;
+// How many parts the points that choose color bands and limits are sampled in
+const SAMPLE_PARTS = 2 * WORKER_COUNT;
 // Renders that finish sooner go straight to full resolution without flashing the preview
 const PREVIEW_DELAY_MS = 150;
 // In pixels, for pans to count as whole ones
@@ -57,8 +61,8 @@ export function createRenderer(state, screen, host) {
     let queue = [];
     let generation = 0;
     let job = null;
-    // What the CPU workers share of a view, computed by one of them: its color bands and the
-    // points of its reference orbit
+    // What the CPU workers share of a view: its iteration limit, the points of its reference orbit,
+    // computed by one of them, and its color bands, null until all of them have sampled the view
     let setup = null;
     // The view iterations were last chosen for, and the limit
     let chosen = null;
@@ -181,28 +185,108 @@ export function createRenderer(state, screen, host) {
 
     function dispatch() {
         if (queue.length) startWorkers();
-        while (idle.length && queue.length) {
-            const worker = idle.pop();
-            const task = queue.shift();
-            if (task.kind !== 'setup') shareOrbit(worker);
+        const send = (worker, task) => {
+            idle.splice(idle.indexOf(worker), 1);
+            queue.splice(queue.indexOf(task), 1);
+            if (task.kind !== 'prepare') shareOrbit(worker);
+            if (task.kind === 'sample') setup.running.add(task.part);
             worker.postMessage(task);
+        };
+        for (const task of [...queue]) {
+            const owner = ownerOf(task);
+            if (idle.includes(owner)) send(owner, task);
         }
+        while (idle.length && queue.length) send(idle[idle.length - 1], queue[0]);
+    }
+
+    // The worker that can go on from what it did for the last orbit, or for the same samples at a
+    // lower limit, if any. Others get the same results, but have to start over.
+    function ownerOf({ kind, part }) {
+        if (kind === 'prepare') return setup.preparer;
+        return kind === 'sample' ? setup.owners.get(part) : undefined;
     }
 
     function setupServes({ view, width, height }) {
-        return setup?.view === view && setup.iterations === state.iterations
+        return setup?.bands && setup.view === view && setup.iterations === state.iterations
             && setup.height * width === setup.width * height;
     }
 
+    // Sets up a view for `iterations`, or for a limit to choose if there are none
     function requestSetup({ view, width, height, bands }, iterations) {
-        queue = [{ generation, kind: 'setup', view, width, height, iterations, bands }];
+        setup = {
+            view, width, height, iterations: iterations ?? FIRST_LIMIT, choosing: iterations === undefined,
+            // The limit up to which the orbit is known
+            orbit: [], orbitLimit: 0, holders: new Set(), preparer: setup?.preparer,
+            // The latest result of each part of the samples, who found it, and the parts under way
+            samples: new Map(), owners: new Map(), running: new Set(),
+            lastBands: bands, bands: null,
+        };
+        sampleOn();
+    }
+
+    // Requests what the setup still needs, until it can choose color bands
+    function sampleOn() {
+        const { view, width, height, iterations, choosing, orbitLimit, samples, running } = setup;
+        const task = { generation, view, width, height, iterations, choosing, parts: SAMPLE_PARTS };
+        // One worker computes the orbit and samples alone at first, as others need the orbit too
+        if (setup.preparing) return;
+        if (orbitLimit < iterations) {
+            setup.preparing = true;
+            queue = [{ ...task, kind: 'prepare' }];
+            dispatch();
+            return;
+        }
+        const missing = Array.from({ length: SAMPLE_PARTS }, (_, part) => part)
+            .filter((part) => samples.get(part)?.iterations !== iterations);
+        if (!missing.length) {
+            finishSetup();
+            return;
+        }
+        const raises = choosing && orbitLimit === Infinity;
+        queue = missing.filter((part) => !running.has(part))
+            .map((part) => ({ ...task, kind: 'sample', part, raises }));
         dispatch();
     }
 
-    function onSetup(worker, { view: _, ...result }) {
-        setup = { ...result, view: job.view, holders: new Set([worker]) };
+    function onPrepared(worker, { iterations, orbit, sampled }) {
+        // An orbit that ends before the limit stays the same at any other
+        const ended = !orbit.length || orbit.at(-1).length / 2 <= iterations;
+        Object.assign(setup, {
+            iterations, orbit, orbitLimit: ended ? Infinity : iterations,
+            holders: new Set([worker]), preparer: worker, preparing: false,
+        });
+        onSampled(worker, sampled);
+    }
+
+    function onSampled(worker, sampled) {
+        for (const result of sampled) {
+            setup.running.delete(result.part);
+            setup.owners.set(result.part, worker);
+            setup.samples.set(result.part, result);
+            if (setup.choosing) {
+                setup.iterations = Math.max(setup.iterations, result.higher || result.iterations);
+            }
+        }
+        sampleOn();
+    }
+
+    function finishSetup() {
+        const { view, iterations, choosing, lastBands } = setup;
+        const samples = [...setup.samples.values()];
+        const sum = (key) => samples.reduce((total, part) => total + part[key], 0);
+        const [scale, phase, higher] = chooseBands(
+            new View(view.fractal, view.x, view.y, view.zoom), iterations,
+            sum('undecided'), sum('total'), Float64Array.from(samples.flatMap((part) => part.escapes)),
+            lastBands?.[0] ?? NaN, lastBands?.[1] ?? NaN,
+        );
+        if (choosing && higher) {
+            setup.iterations = higher;
+            sampleOn();
+            return;
+        }
+        setup.bands = [scale, phase];
         if (job.choosing) {
-            onIterations(setup.iterations);
+            onIterations(iterations);
         } else {
             dispatchJob();
         }
@@ -512,8 +596,10 @@ export function createRenderer(state, screen, host) {
 
     function onBand(worker, band) {
         idle.push(worker);
-        if (band.generation === generation && band.kind === 'setup') {
-            onSetup(worker, band);
+        if (band.generation === generation && band.kind === 'prepare') {
+            onPrepared(worker, band);
+        } else if (band.generation === generation && band.kind === 'sample') {
+            onSampled(worker, band.sampled);
         } else if (band.generation === generation && band.kind === 'refine') {
             drawPixels(band);
         } else if (band.generation === generation) {

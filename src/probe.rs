@@ -1,9 +1,12 @@
 //! Following a coarse grid of a view's points, to choose its color bands and iteration limit.
 
-use crate::Formula;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::{CONTRACTION_CAP, INTERIOR_CONTRACTION, Progress, ReferenceOrbit};
-use crate::render::{ESCAPE_RADIUS_SQR, Escape, LANES, Outcome, in_main_cardioid_or_bulb};
+use crate::render::{
+    ColorBands, ESCAPE_RADIUS_SQR, Escape, LANES, Outcome, Probe, Renderer,
+    in_main_cardioid_or_bulb, next_limit, probe_points,
+};
+use crate::{Formula, Viewport};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -103,6 +106,104 @@ impl Points {
                     }
                 }),
         }
+    }
+}
+
+/// Some of the points that [`Renderer::continuing`] follows to choose a view's color bands, for
+/// workers to share them out between each other.
+pub struct Samples {
+    view: Viewport,
+    size: (u32, u32),
+    max_iterations: usize,
+    points: Points,
+}
+
+impl Samples {
+    /// Every one in `parts` of the points of `renderer`'s view, from the one at `part`. They go
+    /// on from `earlier`, the same part at a lower limit, where that fits.
+    pub fn follow(renderer: &Renderer, part: usize, parts: usize, earlier: Option<Self>) -> Self {
+        let opts = renderer.options();
+        let size = (opts.width, opts.height);
+        let max_iterations = opts.max_iterations;
+        let mut points = earlier
+            .filter(|earlier| {
+                earlier.view == *renderer.view()
+                    && earlier.size == size
+                    && earlier.max_iterations <= max_iterations
+            })
+            .and_then(|earlier| earlier.points.with_orbit(renderer.reference_orbit()))
+            .unwrap_or_else(|| renderer.probe_points(part, parts));
+        points.follow(max_iterations);
+        Self {
+            view: renderer.view().clone(),
+            size,
+            max_iterations,
+            points,
+        }
+    }
+
+    pub fn view(&self) -> &Viewport {
+        &self.view
+    }
+
+    pub fn tally(&self) -> Tally {
+        Tally::of(&self.points.outcomes)
+    }
+
+    /// The next limit to try when choosing one, if these points alone are enough to tell that
+    /// this one is too low for the view.
+    pub fn higher_limit(&self) -> Option<usize> {
+        let total = probe_points(self.size.0, self.size.1);
+        Probe::shows_too_low(&self.tally(), total, self.view.formula, self.max_iterations)
+            .then(|| next_limit(self.max_iterations))?
+    }
+}
+
+/// What became of points that were followed up to an iteration limit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tally {
+    /// The smooth iteration counts of those that escaped
+    pub escapes: Vec<f64>,
+    /// How many neither escaped nor are known to be interior
+    pub undecided: usize,
+    pub total: usize,
+}
+
+impl Tally {
+    pub(crate) fn of(outcomes: &[Outcome]) -> Self {
+        let mut tally = Self {
+            total: outcomes.len(),
+            ..Self::default()
+        };
+        for outcome in outcomes {
+            match outcome {
+                Outcome::Escaped(escape) => tally.escapes.push(escape.smooth_iterations()),
+                Outcome::Undecided => tally.undecided += 1,
+                Outcome::Interior => {}
+            }
+        }
+        tally
+    }
+
+    /// How many of the points escaped late for this iteration limit.
+    pub(crate) fn late(&self, max_iterations: usize) -> usize {
+        let late = max_iterations as f64 / 4.0;
+        self.escapes.iter().filter(|&&n| n > late).count()
+    }
+
+    /// The color bands [`Renderer::continuing`] chooses when all of its points make up this
+    /// tally, and the next limit [`Renderer::choosing_iterations`] tries, if it does.
+    pub fn choose(
+        self,
+        view: &Viewport,
+        max_iterations: usize,
+        bands: Option<ColorBands>,
+    ) -> (ColorBands, Option<usize>) {
+        let probe = Probe::new(self, view.formula, max_iterations);
+        (
+            probe.color_bands(view, bands),
+            probe.higher_limit(max_iterations),
+        )
     }
 }
 
@@ -319,7 +420,7 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Viewport;
+    use crate::RenderOptions;
     use crate::formula::Mandelbrot;
     use crate::perturbation::{Contraction, DEEP_FOLDED};
     use crate::render::escape_lanes;
@@ -467,6 +568,49 @@ mod tests {
                 _ => None,
             };
             assert_eq!(classified, escape.map(|e| e.iterations));
+        }
+    }
+
+    #[test]
+    fn parts_of_the_points_choose_what_all_of_them_do() {
+        let deep = Viewport {
+            zoom: 1e12.into(),
+            ..crate::preset("spirals").unwrap()
+        };
+        // Has points that wander forever, for which no limit is worth raising
+        let ship = Viewport {
+            formula: Formula::BurningShip,
+            ..Viewport::from_f64(-1.76, -0.03, 30.0)
+        };
+        for view in [crate::preset("mini-mandelbrot").unwrap(), deep, ship] {
+            let opts = |max_iterations| RenderOptions {
+                width: 320,
+                height: 200,
+                max_iterations,
+                ..RenderOptions::default()
+            };
+            let mut limit = RenderOptions::default().max_iterations;
+            let mut parts: Vec<Option<Samples>> = (0..3).map(|_| None).collect();
+            let bands = loop {
+                let renderer = Renderer::unprobed(&view, &opts(limit), None);
+                let mut all = Tally::default();
+                for (part, samples) in parts.iter_mut().enumerate() {
+                    let followed = Samples::follow(&renderer, part, 3, samples.take());
+                    let tally = samples.insert(followed).tally();
+                    all.escapes.extend(tally.escapes);
+                    all.undecided += tally.undecided;
+                    all.total += tally.total;
+                }
+                match all.choose(&view, limit, None) {
+                    (_, Some(higher)) => limit = higher,
+                    (bands, None) => break bands,
+                }
+            };
+            let whole = Renderer::choosing_iterations(&view, &opts(1500), None, None);
+            assert_eq!(
+                (limit, bands),
+                (whole.max_iterations(), whole.color_bands())
+            );
         }
     }
 }
