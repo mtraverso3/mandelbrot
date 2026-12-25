@@ -416,6 +416,25 @@ pub fn zoom_at(
     Ok(parts)
 }
 
+/// The view of the nearest minibrot, `[center_x, center_y, zoom]`, for a view of `height / width`
+/// = `aspect`.
+#[wasm_bindgen(js_name = findMinibrot)]
+pub fn find_minibrot(
+    center_x: &str,
+    center_y: &str,
+    zoom: f64,
+    aspect: f64,
+    max_iterations: u32,
+) -> Result<Option<Vec<String>>, JsError> {
+    let view = viewport(center_x, center_y, zoom)?;
+    let found = mandelbrot::find_minibrot(&view, aspect, max_iterations as usize);
+    Ok(found.map(|minibrot| {
+        let mut parts = to_strings(&minibrot.view);
+        parts.push(minibrot.view.zoom.to_string());
+        parts
+    }))
+}
+
 #[wasm_bindgen]
 pub fn difference(a: &str, b: &str) -> Result<f64, JsError> {
     Ok(a.parse::<Coordinate>()?.difference(&b.parse()?))
