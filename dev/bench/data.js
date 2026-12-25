@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798224415925,
+  "lastUpdate": 1798241137076,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -6650,6 +6650,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.79",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 59.31 ms, max 62.79 ms, 17 samples; AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "f025ac165d1bac6998dd4ecc339de1f95c23630d",
+          "message": "Make the viewer easier to use on phones\n\nThe menu opens at the bottom of phones and leaves the upper half of the\npicture in view, so color changes can be seen while making them. While it\nis closed, a button next to it zooms out or stops the auto zoom. Controls\nare larger on touchscreens.\n\nClicks, taps and the zoom keys glide to the new view instead of jumping.\nKeyboard shortcuts go on working after a click on a button, and errors can\nbe closed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T15:23:22-08:00",
+          "tree_id": "826a43c70104a5169ff910b95885456aeb86abad",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/f025ac165d1bac6998dd4ecc339de1f95c23630d"
+        },
+        "date": 1798241136228,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 43.73,
+            "range": "± 1.65",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 42.21 ms, max 49.84 ms, 23 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 39.19,
+            "range": "± 1.85",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 38.73 ms, max 44.47 ms, 25 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 554.37,
+            "range": "± 1.66",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 550.85 ms, max 555.72 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 622.83,
+            "range": "± 17.16",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 614.54 ms, max 657.10 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 517.57,
+            "range": "± 1.57",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 515.07 ms, max 519.32 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 355.25,
+            "range": "± 1.23",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 353.05 ms, max 356.84 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 100.75,
+            "range": "± 0.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 100.60 ms, max 101.57 ms, 10 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 535.18,
+            "range": "± 1.49",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 534.24 ms, max 537.77 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 451.89,
+            "range": "± 2.22",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 449.44 ms, max 454.87 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 100.57,
+            "range": "± 1.16",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 99.26 ms, max 103.89 ms, 10 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 49.78,
+            "range": "± 0.64",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 49.44 ms, max 52.30 ms, 21 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 77.69,
+            "range": "± 0.66",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 76.25 ms, max 78.96 ms, 13 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 9.07,
+            "range": "± 0.25",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 8.67 ms, max 9.91 ms, 50 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 88.9,
+            "range": "± 0.33",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 88.30 ms, max 89.37 ms, 12 samples; Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
