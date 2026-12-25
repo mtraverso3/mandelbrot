@@ -175,6 +175,10 @@ impl GpuRenderer {
             })
             .await
             .map_err(GpuError::Device)?;
+        Ok(Self::on(device, queue, adapter.get_info().name))
+    }
+
+    fn on(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mandelbrot"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -216,7 +220,7 @@ impl GpuRenderer {
             immediate_size: 0,
         });
         let color = compute_pipeline(&device, &layout, &module, "color", &[]);
-        Ok(Self {
+        Self {
             device,
             queue,
             module,
@@ -224,9 +228,9 @@ impl GpuRenderer {
             layout,
             iterate: Default::default(),
             color,
-            adapter_name: adapter.get_info().name,
+            adapter_name,
             kept: Mutex::new(None),
-        })
+        }
     }
 
     fn iterate_pipeline(&self, variant: Variant) -> &wgpu::ComputePipeline {
