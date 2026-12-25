@@ -16,7 +16,7 @@ const CHOOSE_ITERATIONS_EVERY = 3;
 // Seconds to cover most of the way to the view when gliding
 const GLIDE_SECONDS = 0.05;
 // In pixels at the edge of the canvas
-const GLIDE_TOLERANCE = 0.25;
+const GLIDE_TOLERANCE = 1;
 const SETTLE_MS = 150;
 
 /**

@@ -222,10 +222,17 @@ function navigate(view) {
     render();
 }
 
+const prefersStill = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Zooms to `view`, near the one on screen, without a jump
+function glideTo(view) {
+    if (prefersStill()) navigate(view);
+    else move(view, { push: true, glide: true });
+}
+
 // Goes to `view` by zooming in on it where that leads there
 function flyTo(view) {
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (still || !leadsTo(state.view, view, canvas)) {
+    if (prefersStill() || !leadsTo(state.view, view, canvas)) {
         navigate(view);
         return;
     }
@@ -299,7 +306,7 @@ function goToPreset() {
 }
 
 function zoomOut() {
-    navigate(zoomAt(state.view, canvas, canvas.width / 2, canvas.height / 2, 1 / CLICK_ZOOM));
+    glideTo(zoomAt(state.view, canvas, canvas.width / 2, canvas.height / 2, 1 / CLICK_ZOOM));
 }
 
 // Shows what the page's link says
@@ -359,7 +366,7 @@ async function main() {
     setupResize();
     setupInput(canvas, {
         view: () => state.view,
-        navigate, goToPreset, autoZoom, toggleAutoZoom, findMinibrot, toggleJulia,
+        navigate, glideTo, goToPreset, autoZoom, toggleAutoZoom, findMinibrot, toggleJulia,
         move, writeUrl,
     });
     await renderer.start();

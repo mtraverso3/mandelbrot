@@ -14,7 +14,7 @@ const HELD_ZOOM = 2 ** (1 / 8);
 
 /**
  * Moves the view with the mouse, fingers and keyboard on `canvas`. `host` connects them to the
- * page: `view()`, `navigate(view)`, `goToPreset()`, `findMinibrot()`, `toggleJulia()`, `autoZoom`, a `createAutoZoom`,
+ * page: `view()`, `navigate(view)`, `glideTo(view)` for short zooms, `goToPreset()`, `findMinibrot()`, `toggleJulia()`, `autoZoom`, a `createAutoZoom`,
  * and `toggleAutoZoom()`; and for moving many times in a row, `move(view, { push, glide })`
  * and `writeUrl(push)`.
  */
@@ -58,7 +58,7 @@ function click(canvas, host, { px, py }, event) {
     if (host.autoZoom.active) {
         host.autoZoom.retarget(px, py);
     } else {
-        host.navigate(zoomAt(host.view(), canvas, px, py, event.shiftKey ? 1 / CLICK_ZOOM : CLICK_ZOOM));
+        host.glideTo(zoomAt(host.view(), canvas, px, py, event.shiftKey ? 1 / CLICK_ZOOM : CLICK_ZOOM));
     }
 }
 
@@ -116,7 +116,7 @@ function setupWheel(canvas, host) {
     canvas.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         const { px, py } = clientToCanvas(canvas, event.clientX, event.clientY);
-        host.navigate(zoomAt(host.view(), canvas, px, py, 1 / CLICK_ZOOM));
+        host.glideTo(zoomAt(host.view(), canvas, px, py, 1 / CLICK_ZOOM));
     });
 
     let wheelTimer = null;
@@ -200,22 +200,30 @@ function setupGestures(canvas, host) {
     canvas.addEventListener('pointercancel', lift);
 }
 
+// Whether the focused control does something with `key` itself. Buttons keep the focus after a
+// click, so the other shortcuts have to go on working there.
+function usesKey(target, key) {
+    if (target.closest('button, summary, input[type="checkbox"]')) return key === ' ';
+    return target.closest('input, select') !== null;
+}
+
 function setupKeyboard(canvas, host) {
     const pans = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     window.addEventListener('keydown', (event) => {
-        if (event.target.closest('input, select, textarea, button') || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (usesKey(event.target, event.key)) return;
         const { width, height } = canvas;
         const panFraction = event.repeat ? HELD_PAN_FRACTION : KEY_PAN_FRACTION;
         const zoom = event.repeat ? HELD_ZOOM : CLICK_ZOOM;
-        const go = (view) => (event.repeat ? host.move(view, { glide: true }) : host.navigate(view));
+        const go = (view, first = host.navigate) => (event.repeat ? host.move(view, { glide: true }) : first(view));
         if (pans[event.key]) {
             const [sx, sy] = pans[event.key];
             const [px, py] = [sx * width, sy * height].map((side) => Math.round(side * panFraction));
             go(panned(host.view(), px / width, py / width));
         } else if (event.key === '+' || event.key === '=') {
-            go(zoomAt(host.view(), canvas, width / 2, height / 2, zoom));
+            go(zoomAt(host.view(), canvas, width / 2, height / 2, zoom), host.glideTo);
         } else if (event.key === '-' || event.key === '_') {
-            go(zoomAt(host.view(), canvas, width / 2, height / 2, 1 / zoom));
+            go(zoomAt(host.view(), canvas, width / 2, height / 2, 1 / zoom), host.glideTo);
         } else if (event.key === 'r' || event.key === 'R') {
             host.goToPreset();
         } else if (event.key === 'm' || event.key === 'M') {
