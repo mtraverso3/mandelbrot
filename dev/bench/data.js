@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798190579357,
+  "lastUpdate": 1798191224178,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -3844,6 +3844,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.82",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 96.40 ms, max 103.29 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "1bc081533024ae0ed91374ed06ae8eed1aa37642",
+          "message": "Share one GPU device between the GPU tests\n\nThe Vulkan loader crashes when one thread opens or closes a device while\nanother uses its own, which the tests did in parallel. Each test still gets\nits own renderer, so none sees buffers another one kept.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUzLoYXTf8eStK4hBvV",
+          "timestamp": "2026-12-25T01:31:11-08:00",
+          "tree_id": "6ae4837505c4f5818217346e2aa8cdb89da2d6b3",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/1bc081533024ae0ed91374ed06ae8eed1aa37642"
+        },
+        "date": 1798191223857,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 42.63,
+            "range": "± 3.29",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 40.70 ms, max 53.59 ms, 23 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 29.22,
+            "range": "± 0.67",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 28.11 ms, max 31.04 ms, 35 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 660.91,
+            "range": "± 12.67",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 650.62 ms, max 686.26 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 412.34,
+            "range": "± 2.04",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 408.63 ms, max 413.75 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 608.85,
+            "range": "± 6.74",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 598.83 ms, max 619.63 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 413.17,
+            "range": "± 3.98",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 407.66 ms, max 419.80 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 97.25,
+            "range": "± 0.82",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 94.79 ms, max 97.88 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 524.54,
+            "range": "± 4.89",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 519.32 ms, max 531.27 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 341.76,
+            "range": "± 0.65",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 341.67 ms, max 343.10 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 89.88,
+            "range": "± 0.95",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 88.28 ms, max 91.26 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 42.66,
+            "range": "± 0.72",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 41.47 ms, max 44.44 ms, 24 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 70.58,
+            "range": "± 2.24",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 68.25 ms, max 76.31 ms, 15 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 22.67,
+            "range": "± 0.79",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 20.61 ms, max 24.06 ms, 45 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 104.2,
+            "range": "± 1.75",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 101.52 ms, max 107.17 ms, 10 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
