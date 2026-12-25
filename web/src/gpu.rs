@@ -1,4 +1,4 @@
-use crate::{Coloring, bands, options, supersample, viewport};
+use crate::{Coloring, View, bands, options, supersample};
 use mandelbrot::{
     ColorBands, GpuCanvas, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer,
 };
@@ -86,15 +86,8 @@ impl GpuViewer {
     /// Resolves to the iteration limit the view needs, or `undefined` if a later call
     /// cancelled it.
     #[wasm_bindgen(js_name = autoIterations)]
-    pub fn auto_iterations(
-        &self,
-        center_x: &str,
-        center_y: &str,
-        zoom: &str,
-        width: u32,
-        height: u32,
-    ) -> Result<js_sys::Promise, JsError> {
-        let view = viewport(center_x, center_y, zoom)?;
+    pub fn auto_iterations(&self, view: View, width: u32, height: u32) -> js_sys::Promise {
+        let view = view.0;
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
@@ -103,7 +96,7 @@ impl GpuViewer {
             height,
             ..RenderOptions::default()
         };
-        Ok(wasm_bindgen_futures::future_to_promise(async move {
+        wasm_bindgen_futures::future_to_promise(async move {
             let renderer = inner
                 .gpu
                 .choosing_iterations(&view, &opts, inner.last().as_deref(), None, || {
@@ -114,26 +107,23 @@ impl GpuViewer {
             Ok(renderer.map_or(JsValue::UNDEFINED, |renderer| {
                 (inner.keep(renderer).max_iterations() as u32).into()
             }))
-        }))
+        })
     }
 
     /// Resolves to the `[scale, phase]` to color the view with, carried on from the given
     /// bands unless they are NaN, or to `undefined` if a later call cancelled it.
-    #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(js_name = chooseBands)]
     pub fn choose_bands(
         &self,
-        center_x: &str,
-        center_y: &str,
-        zoom: &str,
+        view: View,
         width: u32,
         height: u32,
         max_iterations: u32,
         band_scale: f64,
         band_phase: f64,
-    ) -> Result<js_sys::Promise, JsError> {
+    ) -> js_sys::Promise {
         let bands = bands(band_scale, band_phase);
-        let view = viewport(center_x, center_y, zoom)?;
+        let view = view.0;
         let opts = RenderOptions {
             width,
             height,
@@ -143,7 +133,7 @@ impl GpuViewer {
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
-        Ok(wasm_bindgen_futures::future_to_promise(async move {
+        wasm_bindgen_futures::future_to_promise(async move {
             let renderer = inner
                 .gpu
                 .continuing(&view, &opts, inner.last().as_deref(), bands, || {
@@ -155,7 +145,7 @@ impl GpuViewer {
                 let bands = inner.keep(renderer).color_bands();
                 js_sys::Float64Array::from(&[bands.scale, bands.phase][..]).into()
             }))
-        }))
+        })
     }
 
     /// Renders `part`, the `[left, top, width, height]` to draw of the whole picture. Calls
@@ -164,9 +154,7 @@ impl GpuViewer {
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
-        center_x: &str,
-        center_y: &str,
-        zoom: &str,
+        view: View,
         width: u32,
         height: u32,
         max_iterations: u32,
@@ -181,7 +169,7 @@ impl GpuViewer {
             scale: band_scale,
             phase: band_phase,
         };
-        let view = viewport(center_x, center_y, zoom)?;
+        let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let &[left, top, part_width, part_height] = part else {
             return Err(JsError::new("a part has four numbers"));
@@ -222,9 +210,7 @@ impl GpuViewer {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
-        center_x: &str,
-        center_y: &str,
-        zoom: &str,
+        view: View,
         width: u32,
         height: u32,
         max_iterations: u32,
@@ -237,7 +223,7 @@ impl GpuViewer {
             scale: band_scale,
             phase: band_phase,
         };
-        let view = viewport(center_x, center_y, zoom)?;
+        let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let canvas = self.inner.canvas.borrow().clone();
         let canvas = canvas.ok_or_else(|| JsError::new("there is no canvas to draw to"))?;
@@ -268,9 +254,7 @@ impl GpuViewer {
     #[allow(clippy::too_many_arguments)]
     pub fn refine(
         &self,
-        center_x: &str,
-        center_y: &str,
-        zoom: &str,
+        view: View,
         width: u32,
         height: u32,
         samples: u32,
@@ -281,19 +265,19 @@ impl GpuViewer {
         pixels: Vec<u32>,
         round: u32,
         on_pixels: js_sys::Function,
-    ) -> Result<js_sys::Promise, JsError> {
+    ) -> js_sys::Promise {
         let bands = ColorBands {
             scale: band_scale,
             phase: band_phase,
         };
-        let view = viewport(center_x, center_y, zoom)?;
+        let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let samples = samples.max(1);
         let per_pixel = (samples * samples) as usize;
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
-        Ok(wasm_bindgen_futures::future_to_promise(async move {
+        wasm_bindgen_futures::future_to_promise(async move {
             let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
             let renderer = inner.keep(renderer);
             let mut pending = Vec::new();
@@ -318,6 +302,6 @@ impl GpuViewer {
                 .await
                 .map_err(js_error)?;
             Ok(finished.into())
-        }))
+        })
     }
 }

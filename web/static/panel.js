@@ -2,7 +2,7 @@ import { setupColorControls, updateColorControls } from './colorpanel.js';
 import { maxZoom, presetNames } from './mandelbrot_web.js';
 import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
 import { canMakeVideos, isDeepEnough } from './video.js';
-import { depthOf, describeZoom, presetFor, shorten } from './view.js';
+import { depthOf, describeZoom, hasMinibrots, presetFor, shorten } from './view.js';
 
 // In doublings of the zoom
 const DEEP = Math.log2(1e10);
@@ -21,8 +21,9 @@ export function showError(message) {
 export function updateControls(state, devices) {
     const { view } = state;
     const preset = presetFor(state.preset);
-    const atPreset = preset.x === view.x && preset.y === view.y && preset.zoom === view.zoom;
+    const atPreset = Object.keys(preset).every((key) => preset[key] === view[key]);
     $('preset').value = atPreset ? state.preset : 'custom';
+    $('find-minibrot').hidden = !hasMinibrots(view);
     updateColorControls(state.colors);
     updateVideoControls(view);
     const gpuOption = $('backend').options[0];
@@ -150,10 +151,18 @@ function setPanelCollapsed(collapsed) {
  */
 export function setupControls(state, host) {
     const presetSelect = $('preset');
+    const groups = ['Fractals', 'Places'].map((label) => {
+        const group = document.createElement('optgroup');
+        group.label = label;
+        return group;
+    });
     for (const name of presetNames()) {
-        const label = name[0].toUpperCase() + name.slice(1).replaceAll('-', ' ');
-        presetSelect.add(new Option(label, name));
+        const isWhole = name === presetFor(name).fractal;
+        // The fractals have proper names
+        const label = name.replace(isWhole ? /\b./g : /^./, (first) => first.toUpperCase()).replaceAll('-', ' ');
+        groups[isWhole ? 0 : 1].append(new Option(label, name));
     }
+    presetSelect.append(...groups);
     presetSelect.add(new Option('Custom', 'custom', false, false));
     presetSelect.lastElementChild.disabled = true;
 

@@ -439,6 +439,42 @@ for (const gpu of [false, true]) {
             assert.equal(zoom(), start);
         });
 
+        test('shows other fractals, and links to them', async () => {
+            const page = await viewer.open();
+            const fractal = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('f');
+            assert.equal(fractal(), null);
+            const groups = await page.$$eval('#preset optgroup', (all) => all.map(({ children }) => children.length));
+            assert.equal(groups[0], 5);
+            assert.equal(await page.textContent('#preset option[value=burning-ship]'), 'Burning Ship');
+            const mandelbrot = await pixels(page);
+            await page.evaluate(() => {
+                const select = document.querySelector('#preset');
+                select.value = 'burning-ship';
+                select.dispatchEvent(new Event('change'));
+            });
+            await finished(page);
+            await page.waitForTimeout(600);
+            assert.equal(fractal(), 'burning-ship');
+            assert.ok(await page.evaluate(() => document.querySelector('#find-minibrot').hidden));
+            await assertDraws(page);
+            const ship = await pixels(page);
+            assert.notDeepEqual(ship, mandelbrot);
+
+            const linked = await viewer.open(new URL(page.url()).hash);
+            assert.equal(await linked.evaluate(() => document.querySelector('#preset').value), 'burning-ship');
+            assert.deepEqual(await pixels(linked), ship);
+            await linked.keyboard.press('+');
+            await finished(linked);
+            await assertDraws(linked);
+            assert.equal(new URLSearchParams(new URL(linked.url()).hash.slice(1)).get('f'), 'burning-ship');
+
+            await page.goBack();
+            await finished(page);
+            assert.equal(fractal(), null);
+            assert.deepEqual(await pixels(page), mandelbrot);
+            assert.deepEqual([...page.errors, ...linked.errors], []);
+        });
+
         test('arrives at the deepest zoom', async () => {
             const page = await viewer.open('#x=0&y=1&z=4e249&it=1500');
             await page.keyboard.press(' ');
@@ -525,7 +561,7 @@ for (const gpu of [false, true]) {
                 });
                 await next();
                 const render = (pass) => {
-                    const view = { x: '-0.75', y: '0', zoom: '1' };
+                    const view = { fractal: 'mandelbrot', x: '-0.75', y: '0', zoom: '1' };
                     const passes = [{ pass, width: 240, height: 160 }];
                     const colors = { ...DEFAULT_COLORS, shading: 'flat' };
                     worker.postMessage({ generation: 1, view, iterations: 1000, colors, bands: null, passes });

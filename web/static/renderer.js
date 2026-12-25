@@ -306,6 +306,7 @@ export function createRenderer(state, screen, host) {
         const { width, height } = canvas;
         const { view } = state;
         const same = last
+            && last.job.view.fractal === view.fractal
             && last.job.view.zoom === view.zoom
             && last.job.width === width && last.job.height === height
             && last.job.onGpu === usesGpu()
@@ -715,7 +716,7 @@ export function createRenderer(state, screen, host) {
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
             const name = [view.x, view.y].map((c) => shorten(c, 12)).join('_');
-            link.download = `mandelbrot_${name}_${formatZoom(view.zoom)}_${target.width}x${target.height}.png`;
+            link.download = `${view.fractal}_${name}_${formatZoom(view.zoom)}_${target.width}x${target.height}.png`;
             link.click();
             URL.revokeObjectURL(link.href);
         }, 'image/png');

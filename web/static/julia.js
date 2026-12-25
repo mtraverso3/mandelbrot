@@ -1,6 +1,6 @@
 import { offsetFromCenter, panned } from './view.js';
 
-// Each point of the Mandelbrot set stands for a Julia set. This shows that of the point under the
+// Each point of a fractal stands for a Julia set. This shows that of the point under the
 // pointer, or at the center of the view without one, in a corner of the page.
 
 const SHARP_AFTER_MS = 120;
@@ -56,7 +56,7 @@ export function createJulia(corner, host) {
         const { width, height } = host.canvas;
         const { dx, dy } = offsetFromCenter(host.canvas, x * width, y * height);
         const point = panned(view, dx, dy);
-        worker.postMessage({ x: Number(point.x), y: Number(point.y), size, colors });
+        worker.postMessage({ fractal: view.fractal, x: Number(point.x), y: Number(point.y), size, colors });
     }
 
     function show(on) {

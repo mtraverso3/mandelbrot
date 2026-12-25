@@ -2,25 +2,26 @@ import {
     difference, pan, presetView, zoomAt as zoomView, zoomFromLog2, zoomLog2, zoomRatio,
 } from './mandelbrot_web.js';
 
-// Where things lie in a view `{ x, y, zoom }`, drawn at `size`, a canvas or `{ width, height }`.
-// All three are exact decimal strings, as they go past what numbers hold, so arithmetic on them
+// Where things lie in a view `{ fractal, x, y, zoom }`, drawn at `size`, a canvas or
+// `{ width, height }`. The last three are exact decimal strings, as they go past what numbers hold, so arithmetic on them
 // happens in wasm. Distances are fractions of the view's width, in both directions.
 
-const toView = ([x, y, zoom]) => ({ x, y, zoom });
+// `view` moved to where wasm says
+const movedTo = (view, [x, y, zoom]) => ({ ...view, x, y, zoom });
 
 export function offsetFromCenter(size, px, py) {
     return { dx: (px - size.width / 2) / size.width, dy: (py - size.height / 2) / size.width };
 }
 
-export const panned = (view, dx, dy) => toView(pan(view.x, view.y, view.zoom, dx, dy));
+export const panned = (view, dx, dy) => movedTo(view, pan(view.x, view.y, view.zoom, dx, dy));
 
 export function zoomAt(view, size, px, py, factor) {
     const { dx, dy } = offsetFromCenter(size, px, py);
-    return toView(zoomView(view.x, view.y, view.zoom, dx, dy, factor));
+    return movedTo(view, zoomView(view.x, view.y, view.zoom, dx, dy, factor));
 }
 
 // `view` zoomed in by `factor` around its center
-export const magnified = (view, factor) => toView(zoomView(view.x, view.y, view.zoom, 0, 0, factor));
+export const magnified = (view, factor) => movedTo(view, zoomView(view.x, view.y, view.zoom, 0, 0, factor));
 
 export function zoomToRect(view, size, px, py, factor) {
     const { dx, dy } = offsetFromCenter(size, px, py);
@@ -49,14 +50,20 @@ export const zoomedOut = (view, doublings) => ({ ...view, zoom: zoomFromLog2(dep
 
 // Whether zooming in from `view` leads to `target`: it is deeper, with its center on screen
 export function leadsTo(view, target, size) {
-    return zoomRatio(target.zoom, view.zoom) > 1
+    return target.fractal === view.fractal
+        && zoomRatio(target.zoom, view.zoom) > 1
         && Math.abs(difference(target.x, view.x, view.zoom)) < 1 / 2
         && Math.abs(difference(target.y, view.y, view.zoom)) < size.height / size.width / 2;
 }
 
+// Whether the search for minibrots knows the fractal
+export const hasMinibrots = (view) => view.fractal === 'mandelbrot';
+
 export function presetFor(name) {
     const view = presetView(name);
-    return view && toView(view);
+    if (!view) return undefined;
+    const [x, y, zoom, fractal] = view;
+    return { fractal, x, y, zoom };
 }
 
 export function formatZoom(zoom) {

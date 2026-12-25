@@ -14,6 +14,7 @@ thread_local! {
     static LAST: RefCell<Option<Renderer>> = const { RefCell::new(None) };
 }
 
+/// For moving around, which is the same in every fractal.
 fn viewport(x: &str, y: &str, zoom: &str) -> Result<Viewport, JsError> {
     Ok(Viewport {
         center_x: x.parse()?,
@@ -21,6 +22,22 @@ fn viewport(x: &str, y: &str, zoom: &str) -> Result<Viewport, JsError> {
         zoom: zoom.parse()?,
         formula: Formula::Mandelbrot,
     })
+}
+
+/// What to draw: a fractal and the part of it that fills the picture. Functions that take one use
+/// it up.
+#[wasm_bindgen]
+pub struct View(Viewport);
+
+#[wasm_bindgen]
+impl View {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fractal: &str, x: &str, y: &str, zoom: &str) -> Result<View, JsError> {
+        Ok(Self(Viewport {
+            formula: fractal.parse()?,
+            ..viewport(x, y, zoom)?
+        }))
+    }
 }
 
 fn options(width: u32, height: u32, max_iterations: u32, coloring: RenderOptions) -> RenderOptions {
@@ -116,19 +133,16 @@ fn to_strings(view: &Viewport) -> Vec<String> {
 
 /// Chooses the color bands of a view, carried on from the given ones unless they are NaN, and
 /// its iteration limit too unless given one: `[iterations, scale, phase]`.
-#[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = setUp)]
 pub fn set_up(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
+    view: View,
     width: u32,
     height: u32,
     max_iterations: Option<u32>,
     band_scale: f64,
     band_phase: f64,
-) -> Result<Vec<f64>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+) -> Vec<f64> {
+    let view = view.0;
     let bands = bands(band_scale, band_phase);
     let mut opts = RenderOptions {
         width,
@@ -146,7 +160,7 @@ pub fn set_up(
         let bands = renderer.color_bands();
         let iterations = renderer.max_iterations() as f64;
         *last = Some(renderer);
-        Ok(vec![iterations, bands.scale, bands.phase])
+        vec![iterations, bands.scale, bands.phase]
     })
 }
 
@@ -188,9 +202,7 @@ fn copy_points(points: &js_sys::Float64Array) -> Vec<(f64, f64)> {
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = shareOrbit)]
 pub fn share_orbit(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
+    view: View,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -200,7 +212,7 @@ pub fn share_orbit(
     reach: f64,
     points: &js_sys::Float64Array,
 ) -> Result<(), JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+    let view = view.0;
     let opts = RenderOptions {
         width,
         height,
@@ -227,9 +239,7 @@ pub fn share_orbit(
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderRows)]
 pub fn render_rows_rgba(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
+    view: View,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -238,8 +248,8 @@ pub fn render_rows_rgba(
     row_count: u32,
     band_scale: f64,
     band_phase: f64,
-) -> Result<Vec<u8>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+) -> Vec<u8> {
+    let view = view.0;
     let opts = options(width, height, max_iterations, coloring.0);
     let bands = ColorBands {
         scale: band_scale,
@@ -253,10 +263,10 @@ pub fn render_rows_rgba(
         *last = Some(renderer);
 
         let (pixels, _) = rgb.as_chunks::<3>();
-        Ok(pixels
+        pixels
             .iter()
             .flat_map(|&[r, g, b]| [r, g, b, 255])
-            .collect())
+            .collect()
     })
 }
 
@@ -265,9 +275,7 @@ pub fn render_rows_rgba(
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderEscapes)]
 pub fn render_escapes(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
+    view: View,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -278,8 +286,8 @@ pub fn render_escapes(
     row_count: u32,
     band_scale: f64,
     band_phase: f64,
-) -> Result<Vec<u32>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+) -> Vec<u32> {
+    let view = view.0;
     let shading = if track_derivative {
         Shading::Normal
     } else {
@@ -303,7 +311,7 @@ pub fn render_escapes(
         let (escapes, _) = words.as_chunks_mut();
         part.render_escapes(0, escapes);
         *last = Some(renderer);
-        Ok(words)
+        words
     })
 }
 
@@ -328,9 +336,7 @@ pub fn recolor(
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderPixels)]
 pub fn render_pixels(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
+    view: View,
     width: u32,
     height: u32,
     samples: u32,
@@ -340,8 +346,8 @@ pub fn render_pixels(
     round: u32,
     band_scale: f64,
     band_phase: f64,
-) -> Result<Vec<u8>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+) -> Vec<u8> {
+    let view = view.0;
     let opts = options(width, height, max_iterations, coloring.0);
     let samples = samples.max(1);
     let bands = ColorBands {
@@ -353,11 +359,7 @@ pub fn render_pixels(
         let points: Vec<_> = supersample::points(&pixels, width, samples, round).collect();
         let colors = renderer.render_points(&points).concat();
         *last = Some(renderer);
-        Ok(supersample::average(
-            &colors,
-            3,
-            (samples * samples) as usize,
-        ))
+        supersample::average(&colors, 3, (samples * samples) as usize)
     })
 }
 
@@ -396,17 +398,21 @@ pub fn max_stops() -> usize {
 
 #[wasm_bindgen(js_name = presetNames)]
 pub fn preset_names() -> Vec<String> {
-    // The page cannot show the others yet
-    let shown = PRESETS
-        .iter()
-        .filter(|(_, formula, ..)| *formula == Formula::Mandelbrot);
-    shown.map(|(name, ..)| name.to_string()).collect()
+    PRESETS.map(|(name, ..)| name.to_string()).to_vec()
 }
 
-/// `[center_x, center_y, zoom]`
+/// `[center_x, center_y, zoom, fractal]`
 #[wasm_bindgen(js_name = presetView)]
 pub fn preset_view(name: &str) -> Option<Vec<String>> {
-    mandelbrot::preset(name).map(|view| to_strings(&view))
+    let view = mandelbrot::preset(name)?;
+    let mut strings = to_strings(&view);
+    strings.push(view.formula.to_string());
+    Some(strings)
+}
+
+#[wasm_bindgen(js_name = fractalNames)]
+pub fn fractal_names() -> Vec<String> {
+    Formula::ALL.map(|formula| formula.to_string()).to_vec()
 }
 
 /// `[center_x, center_y, zoom]` after moving by fractions of the view's width.
@@ -438,26 +444,32 @@ pub fn zoom_at(
 
 /// The Julia set of a point as RGBA, `size` pixels a side, which has to be even.
 #[wasm_bindgen(js_name = renderJulia)]
-pub fn render_julia(x: f64, y: f64, size: u32, coloring: Coloring) -> Vec<u8> {
+pub fn render_julia(
+    fractal: &str,
+    x: f64,
+    y: f64,
+    size: u32,
+    coloring: Coloring,
+) -> Result<Vec<u8>, JsError> {
     // Enough for a small picture, few enough to follow the pointer
     const MAX_ITERATIONS: u32 = 300;
     let opts = options(size, size, MAX_ITERATIONS, coloring.0);
-    mandelbrot::render_julia(Formula::Mandelbrot, x, y, size, &opts)
+    Ok(mandelbrot::render_julia(
+        fractal.parse()?,
+        x,
+        y,
+        size,
+        &opts,
+    ))
 }
 
 /// The view of the nearest minibrot, `[center_x, center_y, zoom]`, for a view of `height / width`
 /// = `aspect`.
 #[wasm_bindgen(js_name = findMinibrot)]
-pub fn find_minibrot(
-    center_x: &str,
-    center_y: &str,
-    zoom: &str,
-    aspect: f64,
-    max_iterations: u32,
-) -> Result<Option<Vec<String>>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?;
+pub fn find_minibrot(view: View, aspect: f64, max_iterations: u32) -> Option<Vec<String>> {
+    let view = view.0;
     let found = mandelbrot::find_minibrot(&view, aspect, max_iterations as usize);
-    Ok(found.map(|minibrot| to_strings(&minibrot.view)))
+    found.map(|minibrot| to_strings(&minibrot.view))
 }
 
 /// How far the coordinate `a` is past `b`, in widths of a view at `zoom`.
