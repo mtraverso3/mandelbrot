@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798194372723,
+  "lastUpdate": 1798194582569,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -4820,6 +4820,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.38",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 186.78 ms, max 190.53 ms, 6 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "1fc71a9f75cbb0bb1a0a8701ce7b5606e90bfd9d",
+          "message": "Repack unfinished pixels between short GPU passes\n\nA GPU runs pixels in groups that take as long as their slowest one. In\ndetailed views only 31 to 58% of that time went into pixels that were\nstill iterating. Each pass now lists the pixels it leaves unfinished, and\nthe next one takes on just those, packed together. The first passes are\nshort, as most pixels finish early.\n\nLater submissions run more steps once few pixels are left, which takes\nfewer round trips. Finished pixels no longer store their state.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUwSQJiMfqWtoLz6AdX",
+          "timestamp": "2026-12-25T02:26:54-08:00",
+          "tree_id": "7ac6292a33438f0742dfcb2c62c705e8b0f8c2e7",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/1fc71a9f75cbb0bb1a0a8701ce7b5606e90bfd9d"
+        },
+        "date": 1798194581852,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 56.75,
+            "range": "± 4.8",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 56.02 ms, max 72.53 ms, 18 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 34.54,
+            "range": "± 0.84",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 34.40 ms, max 36.91 ms, 29 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 771.28,
+            "range": "± 19.65",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 764.47 ms, max 808.39 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 483.74,
+            "range": "± 2.32",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 481.16 ms, max 488.30 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 729.89,
+            "range": "± 9.62",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 711.53 ms, max 736.44 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 500.79,
+            "range": "± 7.42",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 486.82 ms, max 502.98 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 138.16,
+            "range": "± 0.19",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 137.99 ms, max 138.62 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 720.11,
+            "range": "± 5.49",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 709.19 ms, max 721.45 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 447.11,
+            "range": "± 0.53",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 446.15 ms, max 447.40 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 109.8,
+            "range": "± 0.95",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 108.32 ms, max 111.63 ms, 10 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.71,
+            "range": "± 0.7",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.58 ms, max 48.93 ms, 22 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 83.82,
+            "range": "± 3.27",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 82.89 ms, max 95.39 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 24.83,
+            "range": "± 0.77",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 22.07 ms, max 26.10 ms, 41 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 140.34,
+            "range": "± 3.14",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 138.95 ms, max 149.37 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
