@@ -35,7 +35,13 @@
     <link rel="modulepreload" href="url.js">
     <link rel="modulepreload" href="video.js">
     <link rel="modulepreload" href="view.js">
+    <link rel="modulepreload" href="wasm.js">
     <link rel="modulepreload" href="mandelbrot_web.js">
+    <!-- Cached for when they start, which may be after a newer version replaced them -->
+    <link rel="modulepreload" href="worker.js">
+    <link rel="modulepreload" href="gpu-worker.js">
+    <link rel="modulepreload" href="finder-worker.js">
+    <link rel="modulepreload" href="julia-worker.js">
 </head>
 <body>
     <canvas id="view" aria-label="Mandelbrot set view"></canvas>

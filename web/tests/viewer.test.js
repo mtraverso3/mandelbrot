@@ -8,7 +8,7 @@ const DEEP = '#x=-1.24949889563508492587065068503213228909045011806661'
 
 for (const gpu of [false, true]) {
     const device = gpu ? 'GPU' : 'CPU';
-    suite(device, { timeout: 120_000 }, () => {
+    suite(device, { timeout: 240_000 }, () => {
         let viewer;
         before(async () => {
             viewer = await startViewer({ gpu });
@@ -33,6 +33,30 @@ for (const gpu of [false, true]) {
                 await assertDraws(await viewer.open(hash));
             });
         }
+
+        test('loads every file once, and only the page when reloading', async () => {
+            viewer.requests.length = 0;
+            const page = await viewer.open();
+            const loaded = viewer.requests.filter((path) => path !== '/favicon.ico');
+            assert.deepEqual(loaded.toSorted(), [...new Set(loaded)].sort());
+            viewer.requests.length = 0;
+            await page.reload();
+            await finished(page);
+            await assertDraws(page);
+            assert.deepEqual(viewer.requests, ['/']);
+        });
+
+        test('draws once workers load that were refused at first', { skip: gpu }, async () => {
+            let refused = 0;
+            const until = Date.now() + 3000;
+            viewer.refuse((path) => path.endsWith('/worker.js') && Date.now() < until && ++refused);
+            try {
+                await assertDraws(await viewer.open());
+            } finally {
+                viewer.refuse(() => false);
+            }
+            assert.ok(refused > 1, 'workers should have been refused');
+        });
 
         test('draws with a very high iteration limit', async () => {
             await assertDraws(await viewer.open('#x=-0.12&y=0.74&z=1&it=1300000&s=flat'));
@@ -422,8 +446,9 @@ for (const gpu of [false, true]) {
         test('draws the same picture straight from the GPU', { skip: !gpu }, async () => {
             const page = await viewer.open();
             const [drawn, read] = await page.evaluate(async () => {
-                const { DEFAULT_COLORS } = await import('./colors.js');
-                const worker = new Worker('gpu-worker.js', { type: 'module' });
+                const asset = (name) => new URL(name, document.querySelector('script[src]').src);
+                const { DEFAULT_COLORS } = await import(asset('colors.js'));
+                const worker = new Worker(asset('gpu-worker.js'), { type: 'module' });
                 const next = () => new Promise((resolve) => {
                     worker.onmessage = ({ data }) => resolve(data);
                 });

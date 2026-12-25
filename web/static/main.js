@@ -14,6 +14,7 @@ import { createScreen } from './screen.js';
 import * as url from './url.js';
 import { makeVideo } from './video.js';
 import { formatZoom, leadsTo, pixelSize, presetFor, rectIn, zoomAt } from './view.js';
+import { compileWasm } from './wasm.js';
 
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
 const GPU_KEYFRAME_SCALE = 1.5;
@@ -336,7 +337,7 @@ function setupResize() {
 
 async function main() {
     try {
-        await init();
+        await init({ module_or_path: await compileWasm() });
     } catch (error) {
         panel.showError(`Could not load the renderer: ${error.message}`);
         return;
