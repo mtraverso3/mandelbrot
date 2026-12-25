@@ -6,6 +6,7 @@ mod gpu;
 mod julia;
 mod nucleus;
 mod perturbation;
+mod probe;
 mod recolor;
 mod render;
 mod resample;

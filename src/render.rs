@@ -1,6 +1,7 @@
 use crate::Coordinate;
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
-use crate::perturbation::{Contraction, ReferenceOrbit};
+use crate::perturbation::ReferenceOrbit;
+use crate::probe::Points;
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
@@ -106,7 +107,7 @@ impl Default for RenderOptions {
 pub(crate) const ESCAPE_RADIUS_SQR: f64 = 100.0 * 100.0;
 pub const PERTURBATION_ZOOM: f64 = 1e10;
 pub const MAX_ZOOM: f64 = 1e250;
-const LANES: usize = 8;
+pub(crate) const LANES: usize = 8;
 const PROBE_COLUMNS: usize = 64;
 const MIN_BANDS: f64 = 4.0;
 const MAX_BANDS: f64 = 48.0;
@@ -302,13 +303,7 @@ impl Renderer {
         previous: Option<&Renderer>,
         bands: Option<ColorBands>,
     ) -> Self {
-        let mut renderer = Self::unprobed(view, opts, previous);
-        let probe = match renderer.probe {
-            Some(probe) => probe,
-            None => Probe::new(&renderer.probe_outcomes()),
-        };
-        renderer.set_probe(probe, bands);
-        renderer
+        Self::probing(view, opts, previous, bands, &mut None)
     }
 
     /// Like [`Renderer::continuing`], with the limit [`auto_iterations`] chooses in place of
@@ -324,10 +319,34 @@ impl Renderer {
             ..*opts
         };
         let first = with_limit(RenderOptions::default().max_iterations);
-        let mut renderer = Self::continuing(view, &first, previous, bands);
+        let mut points = None;
+        let mut renderer = Self::probing(view, &first, previous, bands, &mut points);
         while let Some(limit) = renderer.higher_limit() {
-            renderer = Self::continuing(view, &with_limit(limit), Some(&renderer), bands);
+            let opts = with_limit(limit);
+            renderer = Self::probing(view, &opts, Some(&renderer), bands, &mut points);
         }
+        renderer
+    }
+
+    /// [`Renderer::continuing`], which probes by following `points` further, where there are any
+    /// from a lower limit, and leaves them there for a higher one.
+    fn probing(
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: Option<ColorBands>,
+        points: &mut Option<Points>,
+    ) -> Self {
+        let mut renderer = Self::unprobed(view, opts, previous);
+        let probe = renderer.probe.unwrap_or_else(|| {
+            let followed = points
+                .take()
+                .and_then(|points| points.with_orbit(renderer.orbit.as_ref()));
+            let points = points.insert(followed.unwrap_or_else(|| renderer.probe_points()));
+            points.follow(opts.max_iterations);
+            Probe::new(&points.outcomes)
+        });
+        renderer.set_probe(probe, bands);
         renderer
     }
 
@@ -405,28 +424,20 @@ impl Renderer {
         probe_rows(self.opts.width, self.opts.height)
     }
 
-    fn probe_outcomes(&self) -> Vec<Outcome> {
+    fn probe_points(&self) -> Points {
         let (width, height) = (self.opts.width as f64, self.opts.height as f64);
         let rows = self.probe_rows();
-        let max_iterations = self.opts.max_iterations;
-        (0..rows * PROBE_COLUMNS)
-            .into_par_iter()
-            .map(|point| {
-                let x = (point % PROBE_COLUMNS) as f64 + 0.5;
-                let y = (point / PROBE_COLUMNS) as f64 + 0.5;
-                let (dx, dy) = self
-                    .frame
-                    .offset_at(x * width / PROBE_COLUMNS as f64, y * height / rows as f64);
-                match &self.orbit {
-                    Some(orbit) => orbit.classify(dx, dy, max_iterations),
-                    None => classify(
-                        self.frame.center_x + dx,
-                        self.frame.center_y + dy,
-                        max_iterations,
-                    ),
-                }
-            })
-            .collect()
+        let offsets = (0..rows * PROBE_COLUMNS).map(|point| {
+            let x = (point % PROBE_COLUMNS) as f64 + 0.5;
+            let y = (point / PROBE_COLUMNS) as f64 + 0.5;
+            self.frame
+                .offset_at(x * width / PROBE_COLUMNS as f64, y * height / rows as f64)
+        });
+        let (center_x, center_y) = (self.frame.center_x, self.frame.center_y);
+        match &self.orbit {
+            Some(orbit) => Points::perturbed(orbit.clone(), offsets),
+            None => Points::direct(offsets.map(|(dx, dy)| (center_x + dx, center_y + dy))),
+        }
     }
 
     /// Renders only part of this one's picture: `width` by `height` pixels from (`left`, `top`).
@@ -791,6 +802,7 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Outcome {
     Escaped(Escape),
     Interior,
@@ -895,7 +907,7 @@ impl Block {
     }
 }
 
-fn escape_lanes<const TRACK_DERIVATIVE: bool>(
+pub(crate) fn escape_lanes<const TRACK_DERIVATIVE: bool>(
     cr: &Lanes,
     ci: &Lanes,
     max_iterations: usize,
@@ -959,36 +971,6 @@ fn escape_lanes<const TRACK_DERIVATIVE: bool>(
         }
     }
     escapes
-}
-
-/// Plain `f64` iteration matching [`escape_lanes`], which also tells interior points apart
-/// from ones that only need more iterations.
-fn classify(cr: f64, ci: f64, max_iterations: usize) -> Outcome {
-    if in_main_cardioid_or_bulb(cr, ci) {
-        return Outcome::Interior;
-    }
-    let (mut zr, mut zi) = (0.0f64, 0.0f64);
-    let mut contraction = Contraction::new();
-    for n in 0..max_iterations {
-        let zr2 = zr * zr;
-        let zi2 = zi * zi;
-        let norm_sqr = zr2 + zi2;
-        if norm_sqr > ESCAPE_RADIUS_SQR {
-            return Outcome::Escaped(Escape {
-                iterations: n,
-                norm_sqr,
-                z: (zr, zi),
-                derivative: (1.0, 0.0),
-            });
-        }
-        if n > 0 && contraction.multiply((2.0 * zr, 2.0 * zi)) {
-            return Outcome::Interior;
-        }
-        let zi_next = zr * zi + zi * zr + ci;
-        zr = zr2 - zi2 + cr;
-        zi = zi_next;
-    }
-    Outcome::Undecided
 }
 
 pub(crate) fn in_main_cardioid_or_bulb(cr: f64, ci: f64) -> bool {
@@ -1480,27 +1462,6 @@ mod tests {
             handed.reference_orbit().unwrap()
         ));
         assert_eq!(renderer.render(), original.render());
-    }
-
-    #[test]
-    fn classify_separates_interior_escaping_and_undecided_points() {
-        assert!(matches!(classify(-0.1, 0.1, 100), Outcome::Interior));
-        assert!(matches!(classify(-0.12, 0.75, 1000), Outcome::Interior));
-        assert!(matches!(classify(0.5, 0.5, 1000), Outcome::Escaped(_)));
-        assert!(matches!(classify(0.2501, 0.0, 100), Outcome::Undecided));
-    }
-
-    #[test]
-    fn classify_escapes_match_the_renderer() {
-        let cr = std::array::from_fn(|lane| -0.7453 + lane as f64 * 1e-4);
-        let escapes = escape_lanes::<false>(&cr, &[0.1127; LANES], 2000);
-        for (lane, escape) in escapes.iter().enumerate() {
-            let classified = match classify(cr[lane], 0.1127, 2000) {
-                Outcome::Escaped(e) => Some(e.iterations),
-                _ => None,
-            };
-            assert_eq!(classified, escape.map(|e| e.iterations));
-        }
     }
 
     #[test]
