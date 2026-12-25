@@ -1,0 +1,191 @@
+import { maxZoom, paletteNames, presetNames } from './mandelbrot_web.js';
+import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
+import { formatZoom, presetFor, shorten } from './view.js';
+
+const DEEP_ZOOM = 1e10;
+const EXPORT_SCALES = [1, 2, 4, 8];
+// Browsers refuse canvases with a longer side than this
+const MAX_CANVAS_SIDE = 16384;
+
+const $ = (id) => document.getElementById(id);
+
+export function showError(message) {
+    const error = $('error');
+    error.textContent = message;
+    error.hidden = false;
+}
+
+export function updateControls(state, devices) {
+    const { view } = state;
+    const preset = presetFor(state.preset);
+    const atPreset = preset.x === view.x && preset.y === view.y && preset.zoom === view.zoom;
+    $('preset').value = atPreset ? state.preset : 'custom';
+    $('shading').value = state.shading;
+    $('palette').value = state.palette;
+    const gpuOption = $('backend').options[0];
+    gpuOption.disabled = devices.gpu === null;
+    gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : `GPU${devices.gpu ? ` · ${devices.gpu}` : ''}`;
+    $('backend').options[1].textContent = `CPU · ${devices.workers} workers`;
+    $('backend').value = devices.gpu === null ? 'cpu' : state.backend;
+    $('iterations').value = state.iterations;
+    $('auto-iterations').checked = state.autoIterations;
+    const digits = Math.max(15, Math.ceil(Math.log10(view.zoom)) + 5);
+    const imaginary = view.y.startsWith('-') ? `− ${shorten(view.y.slice(1), digits)}` : `+ ${shorten(view.y, digits)}`;
+    $('center').textContent = `${shorten(view.x, digits)} ${imaginary}i`;
+    $('zoom').textContent = `${formatZoom(view.zoom)}×`;
+    $('zoom-limit').hidden = view.zoom < maxZoom();
+    $('deep-hint').hidden = state.autoIterations || view.zoom < DEEP_ZOOM;
+}
+
+// Shows the `progress` a renderer reports
+export function updateStatus(progress) {
+    const status = $('status');
+    if (!progress) {
+        status.textContent = '';
+        return;
+    }
+    const device = progress.onGpu ? 'GPU' : 'CPU';
+    if (progress.choosing) {
+        status.textContent = `Choosing iterations on ${device}…`;
+        return;
+    }
+    const seconds = `${((progress.elapsed ?? 0) / 1000).toFixed(2)} s`;
+    const { percent } = progress;
+    if (progress.exporting) {
+        status.textContent = progress.elapsed === undefined ? `Saving… ${percent}%` : `Saved in ${seconds}`;
+    } else if (progress.keyframe) {
+        status.textContent = `Next frame ${percent}% on ${device}`;
+    } else if (progress.elapsed === undefined) {
+        status.textContent = `${progress.smoothing ? 'Smoothing' : 'Rendering'}… ${percent}%`;
+    } else {
+        const refining = progress.refining ? ' · refining' : '';
+        status.textContent = `${seconds} on ${device}${refining}`;
+    }
+}
+
+export function resolutionScale() {
+    const choice = $('resolution').value;
+    return choice === 'device' ? Math.min(window.devicePixelRatio || 1, 2) : Number(choice);
+}
+
+export function antialiasChoice() {
+    const choice = $('antialias').value;
+    return choice === 'auto' ? choice : Number(choice);
+}
+
+export const refinesIdle = () => $('refine-idle').checked;
+
+export const zoomSpeed = () => Number($('zoom-speed').value);
+
+export function showAutoZoom(active) {
+    $('autozoom').textContent = active ? '⏸ Stop zooming' : '▶ Auto zoom';
+    $('autozoom').setAttribute('aria-pressed', String(active));
+}
+
+export function updateExportScales({ width, height }) {
+    const select = $('export-scale');
+    const chosen = Number(select.value) || 1;
+    select.replaceChildren(...EXPORT_SCALES
+        .filter((scale) => Math.max(width, height) * scale <= MAX_CANVAS_SIDE)
+        .map((scale) => new Option(`${width * scale}×${height * scale}`, scale)));
+    select.value = [...select.options].some((option) => Number(option.value) === chosen) ? chosen : 1;
+}
+
+function setPanelCollapsed(collapsed) {
+    const toggle = $('toggle-panel');
+    $('panel').classList.toggle('collapsed', collapsed);
+    toggle.textContent = collapsed ? '+' : '–';
+    toggle.title = collapsed ? 'Show controls' : 'Hide controls';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+}
+
+/**
+ * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
+ * `goToPreset()`, `zoomOut()`, `render()`, `updateColors()`, `resize()`, `exportImage(scale)`
+ * and `toggleAutoZoom()`.
+ */
+export function setupControls(state, host) {
+    const presetSelect = $('preset');
+    for (const name of presetNames()) {
+        presetSelect.add(new Option(name, name));
+    }
+    presetSelect.add(new Option('Custom view', 'custom', false, false));
+    presetSelect.lastElementChild.disabled = true;
+
+    presetSelect.addEventListener('change', () => {
+        state.preset = presetSelect.value;
+        host.goToPreset();
+    });
+    $('shading').addEventListener('change', (event) => {
+        state.shading = event.target.value;
+        host.writeUrl(false);
+        host.updateColors();
+    });
+    const paletteSelect = $('palette');
+    for (const name of paletteNames()) {
+        paletteSelect.add(new Option(name[0].toUpperCase() + name.slice(1), name));
+    }
+    paletteSelect.addEventListener('change', () => {
+        state.palette = paletteSelect.value;
+        host.writeUrl(false);
+        host.updateColors();
+    });
+    $('backend').addEventListener('change', (event) => {
+        state.backend = event.target.value;
+        host.render();
+    });
+    $('iterations').addEventListener('change', (event) => {
+        const value = Math.round(Number(event.target.value));
+        state.iterations = Math.min(Math.max(Number.isFinite(value) ? value : DEFAULT_ITERATIONS, 1), MAX_ITERATIONS);
+        state.autoIterations = false;
+        host.writeUrl(false);
+        host.render();
+    });
+    $('auto-iterations').addEventListener('change', (event) => {
+        state.autoIterations = event.target.checked;
+        host.writeUrl(false);
+        host.render();
+    });
+    $('resolution').addEventListener('change', () => host.resize());
+    const antialias = $('antialias');
+    try {
+        const saved = localStorage.getItem('antialias');
+        if ([...antialias.options].some((option) => option.value === saved)) antialias.value = saved;
+    } catch {}
+    antialias.addEventListener('change', () => {
+        try {
+            localStorage.setItem('antialias', antialias.value);
+        } catch {}
+        host.render();
+    });
+    const refineIdle = $('refine-idle');
+    try {
+        refineIdle.checked = localStorage.getItem('refine-idle') !== 'false';
+    } catch {}
+    refineIdle.addEventListener('change', () => {
+        try {
+            localStorage.setItem('refine-idle', String(refineIdle.checked));
+        } catch {}
+        if (refineIdle.checked) host.render();
+    });
+    $('zoom-out').addEventListener('click', () => host.zoomOut());
+    $('reset').addEventListener('click', () => host.goToPreset());
+    $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
+    $('autozoom').addEventListener('click', () => host.toggleAutoZoom());
+
+    $('toggle-panel').addEventListener('click', () => {
+        setPanelCollapsed(!$('panel').classList.contains('collapsed'));
+    });
+    setPanelCollapsed(window.matchMedia('(max-width: 600px)').matches);
+    for (const details of document.querySelectorAll('#panel details')) {
+        const key = `open-${details.id}`;
+        try {
+            details.open = localStorage.getItem(key) === 'true';
+        } catch {}
+        details.addEventListener('toggle', () => {
+            try {
+                localStorage.setItem(key, String(details.open));
+            } catch {}
+        });
+    }
+}
