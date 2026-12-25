@@ -1,8 +1,8 @@
 //! Following a coarse grid of a view's points, to choose its color bands and iteration limit.
 
-use crate::perturbation::{
-    CONTRACTION_CAP, Contraction, INTERIOR_CONTRACTION, Progress, ReferenceOrbit,
-};
+use crate::Formula;
+use crate::formula::{Complex, Linear, Map, Matrix, with_map};
+use crate::perturbation::{CONTRACTION_CAP, INTERIOR_CONTRACTION, Progress, ReferenceOrbit};
 use crate::render::{ESCAPE_RADIUS_SQR, Escape, LANES, Outcome, in_main_cardioid_or_bulb};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -19,7 +19,10 @@ pub(crate) struct Points {
 }
 
 enum At {
-    Direct(Vec<Direct>),
+    Direct {
+        formula: Formula,
+        points: Vec<Direct>,
+    },
     Perturbed {
         orbit: Arc<ReferenceOrbit>,
         /// Offsets, and where those go on that a higher limit can still change
@@ -29,11 +32,11 @@ enum At {
 
 impl Points {
     /// Points by themselves, which plain `f64` iteration can tell apart.
-    pub(crate) fn direct(points: impl Iterator<Item = (f64, f64)>) -> Self {
-        let points: Vec<_> = points.map(|(cr, ci)| Direct::start(cr, ci)).collect();
+    pub(crate) fn direct(formula: Formula, points: impl Iterator<Item = Complex>) -> Self {
+        let points: Vec<_> = points.map(Direct::start).collect();
         Self {
             outcomes: vec![Outcome::Undecided; points.len()],
-            at: At::Direct(points),
+            at: At::Direct { formula, points },
         }
     }
 
@@ -54,7 +57,7 @@ impl Points {
     /// These points if they can go on with `orbit`, which has to be of the same view.
     pub(crate) fn with_orbit(mut self, orbit: Option<&Arc<ReferenceOrbit>>) -> Option<Self> {
         match (&mut self.at, orbit) {
-            (At::Direct(_), None) => {}
+            (At::Direct { .. }, None) => {}
             (At::Perturbed { orbit, .. }, Some(longer)) if longer.continues(orbit) => {
                 *orbit = longer.clone();
             }
@@ -67,10 +70,12 @@ impl Points {
     /// from the start.
     pub(crate) fn follow(&mut self, max_iterations: usize) {
         match &mut self.at {
-            At::Direct(points) => points
+            At::Direct { formula, points } => points
                 .par_chunks_mut(DIRECT_CHUNK)
                 .zip(self.outcomes.par_chunks_mut(DIRECT_CHUNK))
-                .for_each(|(points, outcomes)| classify(points, outcomes, max_iterations)),
+                .for_each(|(points, outcomes)| {
+                    with_map!(*formula, M => classify::<M>(points, outcomes, max_iterations))
+                }),
             At::Perturbed { orbit, points } => points
                 .par_iter_mut()
                 .zip(&mut self.outcomes)
@@ -86,18 +91,18 @@ impl Points {
 /// A point iterated in plain `f64`, which stands at z_n.
 #[derive(Clone, Copy, Debug)]
 struct Direct {
-    c: (f64, f64),
-    z: (f64, f64),
-    contraction: Contraction,
+    c: Complex,
+    z: Complex,
+    contraction: Matrix,
     n: usize,
 }
 
 impl Direct {
-    fn start(cr: f64, ci: f64) -> Self {
+    fn start(c: Complex) -> Self {
         Self {
-            c: (cr, ci),
-            z: (cr, ci),
-            contraction: Contraction::new(),
+            c,
+            z: c,
+            contraction: Matrix::ONE,
             n: 1,
         }
     }
@@ -105,9 +110,12 @@ impl Direct {
 
 /// Iterates the undecided ones of `points` side by side, so the arithmetic vectorizes, each lane
 /// taking the next point once it is done with one.
-fn classify(points: &mut [Direct], outcomes: &mut [Outcome], max_iterations: usize) {
+fn classify<M: Map>(points: &mut [Direct], outcomes: &mut [Outcome], max_iterations: usize) {
     for (point, outcome) in points.iter().zip(&mut *outcomes) {
-        if point.n == 1 && in_main_cardioid_or_bulb(point.c.0, point.c.1) {
+        if M::FORMULA == Formula::Mandelbrot
+            && point.n == 1
+            && in_main_cardioid_or_bulb(point.c.0, point.c.1)
+        {
             *outcome = Outcome::Interior;
         }
     }
@@ -120,7 +128,7 @@ fn classify(points: &mut [Direct], outcomes: &mut [Outcome], max_iterations: usi
         block.take(lane, waiting.next(), points, max_iterations);
     }
     while let Some(steps) = block.steps() {
-        let (taken, done) = block.run(steps);
+        let (taken, done) = block.run::<M>(steps);
         for lane in 0..LANES {
             let Some(point) = block.points[lane] else {
                 continue;
@@ -145,6 +153,20 @@ fn classify(points: &mut [Direct], outcomes: &mut [Outcome], max_iterations: usi
     }
 }
 
+fn lane_of(columns: &[(Lanes, Lanes); 2], lane: usize) -> Matrix {
+    let [first, second] = columns;
+    Matrix(
+        (first.0[lane], first.1[lane]),
+        (second.0[lane], second.1[lane]),
+    )
+}
+
+fn set_lane(columns: &mut [(Lanes, Lanes); 2], lane: usize, Matrix(x, y): Matrix) {
+    let [first, second] = columns;
+    (first.0[lane], first.1[lane]) = x;
+    (second.0[lane], second.1[lane]) = y;
+}
+
 struct Block {
     points: [Option<usize>; LANES],
     /// Iterations left to the limit
@@ -153,8 +175,8 @@ struct Block {
     ci: Lanes,
     zr: Lanes,
     zi: Lanes,
-    kr: Lanes,
-    ki: Lanes,
+    // The columns of the contractions, of which analytic formulas only need the first
+    columns: [(Lanes, Lanes); 2],
 }
 
 impl Block {
@@ -166,8 +188,7 @@ impl Block {
             ci: [0.0; LANES],
             zr: [0.0; LANES],
             zi: [0.0; LANES],
-            kr: [0.0; LANES],
-            ki: [0.0; LANES],
+            columns: [([0.0; LANES], [0.0; LANES]); 2],
         }
     }
 
@@ -180,24 +201,24 @@ impl Block {
         max_iterations: usize,
     ) {
         let nan = (f64::NAN, f64::NAN);
-        let (c, z, k) = point.map_or((nan, nan, nan), |point| {
+        let (c, z, contraction) = point.map_or((nan, nan, Matrix(nan, nan)), |point| {
             let Direct {
                 c, z, contraction, ..
             } = points[point];
-            (c, z, (contraction.0, contraction.1))
+            (c, z, contraction)
         });
         self.points[lane] = point;
         self.left[lane] = point.map_or(0, |point| max_iterations - points[point].n);
         (self.cr[lane], self.ci[lane]) = c;
         (self.zr[lane], self.zi[lane]) = z;
-        (self.kr[lane], self.ki[lane]) = k;
+        set_lane(&mut self.columns, lane, contraction);
     }
 
     fn state(&self, lane: usize, n: usize) -> Direct {
         Direct {
             c: (self.cr[lane], self.ci[lane]),
             z: (self.zr[lane], self.zi[lane]),
-            contraction: Contraction(self.kr[lane], self.ki[lane]),
+            contraction: lane_of(&self.columns, lane),
             n,
         }
     }
@@ -210,14 +231,19 @@ impl Block {
 
     /// Takes up to `steps` steps, stopping after one that decided a point. Returns how many it
     /// took and what it decided. The iterations of escapes are left for the caller to fill in.
-    fn run(&mut self, steps: usize) -> (usize, [Option<Outcome>; LANES]) {
+    fn run<M: Map>(&mut self, steps: usize) -> (usize, [Option<Outcome>; LANES]) {
         const CAP_SQR: f64 = CONTRACTION_CAP * CONTRACTION_CAP;
         const INTERIOR_SQR: f64 = INTERIOR_CONTRACTION * INTERIOR_CONTRACTION;
         let mut done = [None; LANES];
         let mut decided = false;
         // Locals, so the compiler can keep the lanes in registers
         let (cr, ci) = (self.cr, self.ci);
-        let (mut zr, mut zi, mut kr, mut ki) = (self.zr, self.zi, self.kr, self.ki);
+        let (mut zr, mut zi, mut columns) = (self.zr, self.zi, self.columns);
+        let used = if M::FORMULA == Formula::Mandelbrot {
+            1
+        } else {
+            2
+        };
         let mut taken = 0;
         while taken < steps && !decided {
             let zr2: Lanes = std::array::from_fn(|i| zr[i] * zr[i]);
@@ -225,10 +251,17 @@ impl Block {
             let norm_sqr: Lanes = std::array::from_fn(|i| zr2[i] + zi2[i]);
             // As in `Contraction::multiply`
             let (fr, fi): (Lanes, Lanes) = (zr.map(|z| 2.0 * z), zi.map(|z| 2.0 * z));
-            let r: Lanes = std::array::from_fn(|i| kr[i] * fr[i] - ki[i] * fi[i]);
-            let i: Lanes = std::array::from_fn(|i| kr[i] * fi[i] + ki[i] * fr[i]);
-            (kr, ki) = (r, i);
-            let size_sqr: Lanes = std::array::from_fn(|i| kr[i] * kr[i] + ki[i] * ki[i]);
+            let mut size_sqr: Lanes = [0.0; LANES];
+            for (kr, ki) in &mut columns[..used] {
+                let r: Lanes = std::array::from_fn(|i| {
+                    M::REAL.slope(zr2[i] - zi2[i]) * (kr[i] * fr[i] - ki[i] * fi[i])
+                });
+                let i: Lanes = std::array::from_fn(|i| {
+                    M::IMAGINARY.slope(zr[i] * zi[i]) * (kr[i] * fi[i] + ki[i] * fr[i])
+                });
+                (*kr, *ki) = (r, i);
+                size_sqr = std::array::from_fn(|i| size_sqr[i] + (r[i] * r[i] + ki[i] * ki[i]));
+            }
 
             let mut any = false;
             for i in 0..LANES {
@@ -242,26 +275,25 @@ impl Block {
                         done[lane] = Some(Outcome::Escaped(Escape {
                             iterations: 0,
                             norm_sqr: norm_sqr[lane],
-                            z: (zr[lane], zi[lane]),
-                            derivative: (1.0, 0.0),
+                            gradient: (1.0, 0.0),
                         }));
                         decided = true;
                     } else if size_sqr[lane] < INTERIOR_SQR {
                         done[lane] = Some(Outcome::Interior);
                         decided = true;
                     } else if size_sqr[lane] > CAP_SQR {
-                        let scale = CONTRACTION_CAP / size_sqr[lane].sqrt();
-                        kr[lane] *= scale;
-                        ki[lane] *= scale;
+                        let contraction = M::Linear::from_matrix(lane_of(&columns, lane));
+                        let capped = contraction.scale(CONTRACTION_CAP / contraction.norm());
+                        set_lane(&mut columns, lane, capped.matrix());
                     }
                 }
             }
 
-            zi = std::array::from_fn(|i| zr[i] * zi[i] + zi[i] * zr[i] + ci[i]);
-            zr = std::array::from_fn(|i| zr2[i] - zi2[i] + cr[i]);
+            zi = std::array::from_fn(|i| M::IMAGINARY.apply(zr[i] * zi[i] + zi[i] * zr[i]) + ci[i]);
+            zr = std::array::from_fn(|i| M::REAL.apply(zr2[i] - zi2[i]) + cr[i]);
             taken += 1;
         }
-        (self.zr, self.zi, self.kr, self.ki) = (zr, zi, kr, ki);
+        (self.zr, self.zi, self.columns) = (zr, zi, columns);
         (taken, done)
     }
 }
@@ -270,15 +302,17 @@ impl Block {
 mod tests {
     use super::*;
     use crate::Viewport;
+    use crate::formula::Mandelbrot;
+    use crate::perturbation::{Contraction, DEEP_FOLDED};
     use crate::render::escape_lanes;
 
     /// One point by itself, a step at a time.
-    fn classify_one(cr: f64, ci: f64, max_iterations: usize) -> Outcome {
-        if in_main_cardioid_or_bulb(cr, ci) {
+    fn classify_one<M: Map>((cr, ci): Complex, max_iterations: usize) -> Outcome {
+        if M::FORMULA == Formula::Mandelbrot && in_main_cardioid_or_bulb(cr, ci) {
             return Outcome::Interior;
         }
         let (mut zr, mut zi) = (0.0f64, 0.0f64);
-        let mut contraction = Contraction::new();
+        let mut contraction = Contraction(M::Linear::ONE);
         for n in 0..max_iterations {
             let zr2 = zr * zr;
             let zi2 = zi * zi;
@@ -287,22 +321,20 @@ mod tests {
                 return Outcome::Escaped(Escape {
                     iterations: n,
                     norm_sqr,
-                    z: (zr, zi),
-                    derivative: (1.0, 0.0),
+                    gradient: (1.0, 0.0),
                 });
             }
-            if n > 0 && contraction.multiply((2.0 * zr, 2.0 * zi)) {
+            if n > 0 && contraction.multiply(M::slope((zr, zi))) {
                 return Outcome::Interior;
             }
-            let zi_next = zr * zi + zi * zr + ci;
-            zr = zr2 - zi2 + cr;
-            zi = zi_next;
+            let (re, im) = M::fold((zr2 - zi2, zr * zi + zi * zr));
+            (zr, zi) = (re + cr, im + ci);
         }
         Outcome::Undecided
     }
 
-    fn classify(points: &[(f64, f64)], limits: &[usize]) -> Vec<Outcome> {
-        let mut points = Points::direct(points.iter().copied());
+    fn classify(formula: Formula, points: &[Complex], limits: &[usize]) -> Vec<Outcome> {
+        let mut points = Points::direct(formula, points.iter().copied());
         for &limit in limits {
             points.follow(limit);
         }
@@ -323,24 +355,30 @@ mod tests {
 
     #[test]
     fn side_by_side_points_match_points_by_themselves() {
-        for (x, y, size) in [(-0.75, 0.0, 3.0), (-1.249559196, 0.030466443, 1.7e-6)] {
+        let mandelbrot = Formula::Mandelbrot;
+        let whole = Formula::ALL.map(|formula| (formula, -0.75, -0.25, 3.0));
+        let small = (mandelbrot, -1.249559196, 0.030466443, 1.7e-6);
+        for (formula, x, y, size) in whole.into_iter().chain([small]) {
             let points = grid(x, y, size);
             for limit in [0, 1, 2, 300, 6000] {
-                let alone: Vec<_> = points
-                    .iter()
-                    .map(|&(cr, ci)| classify_one(cr, ci, limit))
-                    .collect();
-                let together = classify(&points, &[limit]);
-                assert_eq!(exactly(&together), exactly(&alone), "limit {limit}");
+                let one = |&c: &Complex| with_map!(formula, M => classify_one::<M>(c, limit));
+                let alone: Vec<_> = points.iter().map(one).collect();
+                let together = classify(formula, &points, &[limit]);
+                assert_eq!(exactly(&together), exactly(&alone), "{formula}, {limit}");
             }
         }
     }
 
     #[test]
     fn raising_the_limit_matches_starting_over() {
-        let points = grid(-1.249559196, 0.030466443, 1.7e-6);
-        let raised = classify(&points, &[1500, 6000, 24000]);
-        assert_eq!(exactly(&raised), exactly(&classify(&points, &[24000])));
+        for (formula, points) in [
+            (Formula::Mandelbrot, grid(-1.249559196, 0.030466443, 1.7e-6)),
+            (Formula::BurningShip, grid(-1.755, -0.035, 0.1)),
+        ] {
+            let raised = classify(formula, &points, &[1500, 6000, 24000]);
+            let fresh = classify(formula, &points, &[24000]);
+            assert_eq!(exactly(&raised), exactly(&fresh), "{formula}");
+        }
 
         let deep = Viewport {
             center_x: "-1.24949889563508492587065068503213228909045011806661"
@@ -350,13 +388,22 @@ mod tests {
                 .parse()
                 .unwrap(),
             zoom: 4.7374e16.into(),
+            formula: Formula::Mandelbrot,
         };
         let dendrite = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e12.into(),
+            formula: Formula::Mandelbrot,
         };
-        for view in [deep, dendrite] {
+        let (formula, x, y) = DEEP_FOLDED[0];
+        let ship = Viewport {
+            center_x: x.parse().unwrap(),
+            center_y: y.parse().unwrap(),
+            zoom: 1e20.into(),
+            formula,
+        };
+        for view in [deep, dendrite, ship] {
             let offsets = grid(0.0, 0.0, view.width().to_f64());
             let orbit = |limit| Arc::new(ReferenceOrbit::compute(&view, limit, 1.0));
             let mut raised = Points::perturbed(orbit(100), offsets.iter().copied());
@@ -374,18 +421,30 @@ mod tests {
 
     #[test]
     fn classify_separates_interior_escaping_and_undecided_points() {
-        assert!(matches!(classify_one(-0.1, 0.1, 100), Outcome::Interior));
-        assert!(matches!(classify_one(-0.12, 0.75, 1000), Outcome::Interior));
-        assert!(matches!(classify_one(0.5, 0.5, 1000), Outcome::Escaped(_)));
-        assert!(matches!(classify_one(0.2501, 0.0, 100), Outcome::Undecided));
+        assert!(matches!(
+            classify_one::<Mandelbrot>((-0.1, 0.1), 100),
+            Outcome::Interior
+        ));
+        assert!(matches!(
+            classify_one::<Mandelbrot>((-0.12, 0.75), 1000),
+            Outcome::Interior
+        ));
+        assert!(matches!(
+            classify_one::<Mandelbrot>((0.5, 0.5), 1000),
+            Outcome::Escaped(_)
+        ));
+        assert!(matches!(
+            classify_one::<Mandelbrot>((0.2501, 0.0), 100),
+            Outcome::Undecided
+        ));
     }
 
     #[test]
     fn classify_escapes_match_the_renderer() {
         let cr = std::array::from_fn(|lane| -0.7453 + lane as f64 * 1e-4);
-        let escapes = escape_lanes::<false>(&cr, &[0.1127; LANES], 2000);
+        let escapes = escape_lanes::<Mandelbrot, false>(&cr, &[0.1127; LANES], 2000);
         for (lane, escape) in escapes.iter().enumerate() {
-            let classified = match classify_one(cr[lane], 0.1127, 2000) {
+            let classified = match classify_one::<Mandelbrot>((cr[lane], 0.1127), 2000) {
                 Outcome::Escaped(e) => Some(e.iterations),
                 _ => None,
             };

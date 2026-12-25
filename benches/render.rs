@@ -1,6 +1,8 @@
 use clap::Parser;
 use image::{ImageFormat, Rgb, RgbImage};
-use mandelbrot::{RenderOptions, Shading, Viewport, auto_iterations, downsample, preset, render};
+use mandelbrot::{
+    Formula, RenderOptions, Shading, Viewport, auto_iterations, downsample, preset, render,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -144,6 +146,7 @@ fn deep_seahorse() -> Viewport {
             .parse()
             .unwrap(),
         zoom: 4.7374e16.into(),
+        formula: Formula::Mandelbrot,
     }
 }
 
@@ -196,6 +199,7 @@ fn scenarios() -> Vec<Scenario> {
                 center_x: "0".parse().unwrap(),
                 center_y: "1".parse().unwrap(),
                 zoom: 1e100.into(),
+                formula: Formula::Mandelbrot,
             },
             opts: RenderOptions {
                 width: BENCH_SIZE.0,
@@ -270,6 +274,7 @@ fn gpu_scenarios() -> Vec<Scenario> {
                 center_x: "0".parse().unwrap(),
                 center_y: "1".parse().unwrap(),
                 zoom: 1e100.into(),
+                formula: Formula::Mandelbrot,
             },
             RenderOptions {
                 width: BENCH_SIZE.0,

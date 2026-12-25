@@ -39,8 +39,8 @@ fn fx_add(a: Fx, b: Fx) -> Fx {
     return Fx(mantissa, exponent);
 }
 
-fn fx_mul(a: vec2<f32>, a_exponent: i32, b: Fx) -> Fx {
-    return Fx(mul(a, b.mantissa), a_exponent + b.exponent);
+fn fx_apply(map: Linear, map_exponent: i32, v: Fx) -> Fx {
+    return Fx(apply(map, v.mantissa), map_exponent + v.exponent);
 }
 
 /// |a| < |b| for normalized values.
@@ -63,15 +63,15 @@ fn fx_smaller(a: Fx, b_size: f32, b_exponent: i32) -> bool {
 }
 
 fn deep_skip(skip: Step, delta: Fx, dc: Fx) -> Fx {
-    return fx_add(fx_mul(skip.a_mantissa, skip.a_exponent, delta), fx_mul(skip.b_mantissa, skip.b_exponent, dc));
+    return fx_add(fx_apply(skip.a_mantissa, skip.a_exponent, delta), fx_apply(skip.b_mantissa, skip.b_exponent, dc));
 }
 
 /// One step on from an offset to the orbit's point `m`.
 fn deep_next(m: u32, offset: Fx, dc: Fx) -> Fx {
     let reference = orbit[m];
-    let twice = fx_mul(2.0 * reference.mantissa, reference.exponent, offset);
+    let twice = Fx(2.0 * mul(reference.mantissa, offset.mantissa), reference.exponent + offset.exponent);
     let square = Fx(mul(offset.mantissa, offset.mantissa), 2 * offset.exponent);
-    return fx_add(fx_add(twice, square), dc);
+    return fx_add(fx_folded(Fx(reference.mantissa, reference.exponent), fx_add(twice, square)), dc);
 }
 
 fn deep_offset(pixel: vec2<f32>) -> Fx {
@@ -110,13 +110,13 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
             return finish_interior(state, index);
         }
         if TRACK_DERIVATIVE {
-            let derivative = Fx(state.derivative, state.exponent);
-            let skipped = fx_normalize(fx_add(
-                fx_mul(skip.a_mantissa, skip.a_exponent, derivative),
-                Fx(skip.b_mantissa, skip.b_exponent),
-            ));
-            state.derivative = skipped.mantissa;
-            state.exponent = skipped.exponent;
+            // Aligned at the larger of the two, so neither overflows
+            let exponent = skip.a_exponent + state.exponent;
+            let aligned = max(exponent, skip.b_exponent);
+            state.derivative = scaled(after(skip.a_mantissa, state.derivative), exponent - aligned)
+                + scaled(skip.b_mantissa, skip.b_exponent - aligned);
+            state.exponent = aligned;
+            state = normalize_derivative(state);
         }
         state.m += 1u << u32(level);
         state.n += 1u << u32(level);
@@ -129,12 +129,12 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
             state.done = 1u;
             return state;
         }
-        if DETECT_INTERIOR && state.n > 0u && contract(&state, 2.0 * z, 0) {
+        if DETECT_INTERIOR && state.n > 0u && contract(&state, step_slope(z), 0) {
             return finish_interior(state, index);
         }
         if TRACK_DERIVATIVE {
-            state.derivative = 2.0 * mul(state.derivative, z) + vec2(exp2_neg(state.exponent), 0.0);
-            if max(abs(state.derivative.x), abs(state.derivative.y)) > DERIVATIVE_LIMIT {
+            state.derivative = after(step_slope(z), state.derivative) + ONE * exp2_neg(state.exponent);
+            if largest_entry(state.derivative) > DERIVATIVE_LIMIT {
                 state = normalize_derivative(state);
             }
         }

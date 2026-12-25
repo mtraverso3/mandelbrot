@@ -50,10 +50,10 @@ fn iterate(
     if slice.first != 0u {
         state = State(
             vec2(0.0),
-            vec2(1.0, 0.0),
+            ONE,
             vec2(NO_CHECKPOINT),
             vec2(0.0),
-            vec2(1.0, 0.0),
+            ONE,
             0,
             select(0, params.pixel_exponent, DEEP),
             0,
@@ -85,7 +85,7 @@ fn iterate(
         if level >= 0 {
             let range = params.skips[level];
             let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
-            let next = mul(skip.a, state.delta) + mul(skip.b, dc);
+            let next = apply(skip.a, state.delta) + apply(skip.b, dc);
             if DEEP && needs_exponent(next) {
                 state = store_delta(state, deep_skip(skip, Fx(state.delta, 0), deep_offset(pixel)));
             } else {
@@ -98,7 +98,7 @@ fn iterate(
             if TRACK_DERIVATIVE {
                 // Normalized first so the product with a large A stays finite
                 state = normalize_derivative(state);
-                state.derivative = mul(skip.a, state.derivative) + skip.b * exp2_neg(state.exponent);
+                state.derivative = after(skip.a, state.derivative) + skip.b * exp2_neg(state.exponent);
             }
             state.m += 1u << u32(level);
             state.n += 1u << u32(level);
@@ -113,7 +113,7 @@ fn iterate(
             state.done = 1u;
             break;
         }
-        if DETECT_INTERIOR && state.n > 0u && contract(&state, 2.0 * z, 0) {
+        if DETECT_INTERIOR && state.n > 0u && contract(&state, step_slope(z), 0) {
             state = finish_interior(state, index);
             break;
         }
@@ -128,8 +128,8 @@ fn iterate(
             state.next_checkpoint *= 2u;
         }
         if TRACK_DERIVATIVE {
-            state.derivative = 2.0 * mul(state.derivative, z) + vec2(exp2_neg(state.exponent), 0.0);
-            if max(abs(state.derivative.x), abs(state.derivative.y)) > DERIVATIVE_LIMIT {
+            state.derivative = after(step_slope(z), state.derivative) + ONE * exp2_neg(state.exponent);
+            if largest_entry(state.derivative) > DERIVATIVE_LIMIT {
                 state = normalize_derivative(state);
             }
         }
@@ -137,7 +137,9 @@ fn iterate(
             state.delta = z;
             state.m = 0u;
         }
-        let next = 2.0 * mul(orbit[state.m].z, state.delta) + mul(state.delta, state.delta) + dc;
+        let start = orbit[state.m].z;
+        let change = 2.0 * mul(start, state.delta) + mul(state.delta, state.delta);
+        let next = folded(start, change) + dc;
         if DEEP && needs_exponent(next) {
             state = store_delta(state, deep_next(state.m, Fx(state.delta, 0), deep_offset(pixel)));
         } else {
@@ -167,20 +169,21 @@ fn finish_interior(state_in: State, index: u32) -> State {
     return state;
 }
 
-/// Multiplies a factor into the contraction, returning whether the orbit is now known to be
+/// Multiplies a step's slope into the contraction, returning whether the orbit is now known to be
 /// interior.
-fn contract(state: ptr<function, State>, factor: vec2<f32>, factor_exponent: i32) -> bool {
-    let product = fx_normalize(Fx(
-        mul((*state).contraction, factor),
-        (*state).contraction_exponent + factor_exponent,
-    ));
-    (*state).contraction = product.mantissa;
-    (*state).contraction_exponent = min(product.exponent, CONTRACTION_CAP_EXPONENT);
-    let size = length(product.mantissa);
-    if size == 0.0 || product.exponent < -40 {
+fn contract(state: ptr<function, State>, slope: Linear, slope_exponent: i32) -> bool {
+    let product = after(slope, (*state).contraction);
+    let largest = largest_entry(product);
+    if largest == 0.0 {
         return true;
     }
-    return product.exponent < 1 && ldexp(size, product.exponent) < INTERIOR_CONTRACTION;
+    let shift = frexp(largest).exp;
+    let contraction = scaled(product, -shift);
+    let exponent = (*state).contraction_exponent + slope_exponent + shift;
+    (*state).contraction = contraction;
+    (*state).contraction_exponent = min(exponent, CONTRACTION_CAP_EXPONENT);
+    return exponent < -40
+        || (exponent < 1 && ldexp(entries_length(contraction), exponent) < INTERIOR_CONTRACTION);
 }
 
 /// The highest level of the table that can skip from reference index `m`, or -1.
@@ -206,9 +209,9 @@ fn skip_level(m: u32, delta_sqr: f32, budget: u32) -> i32 {
 
 fn normalize_derivative(state: State) -> State {
     var normalized = state;
-    let largest = frexp(max(abs(state.derivative.x), abs(state.derivative.y)));
-    normalized.derivative = ldexp(state.derivative, vec2(-largest.exp));
-    normalized.exponent += largest.exp;
+    let shift = frexp(largest_entry(state.derivative)).exp;
+    normalized.derivative = scaled(state.derivative, -shift);
+    normalized.exponent += shift;
     return normalized;
 }
 
@@ -219,13 +222,13 @@ fn exp2_neg(exponent: i32) -> f32 {
     return ldexp(1.0, min(-exponent, 127));
 }
 
-/// The escape's `Sample.outward`. |z| ln|z| / |dz/dc| estimates the distance, whose powers of two
-/// are applied at once, as each could be past f32 range.
+/// The escape's `Sample.outward`. |z| ln|z| over the gradient of |z| estimates the distance, whose
+/// powers of two are applied at once, as each could be past f32 range.
 fn outward(z: vec2<f32>, state: State) -> vec2<f32> {
     let slope = normalize_derivative(state);
-    let u = mul(z, vec2(slope.derivative.x, -slope.derivative.y));
     let modulus = length(z);
-    let distance = modulus * log(modulus) / (length(slope.derivative) * params.pixel_mantissa);
+    let u = gradient(z / modulus, slope.derivative);
+    let distance = modulus * log(modulus) / (length(u) * params.pixel_mantissa);
     let exponent = clamp(-(slope.exponent + params.pixel_exponent), -60, 60);
     return u / length(u) * clamp(ldexp(distance, exponent), MIN_DISTANCE, MAX_DISTANCE);
 }

@@ -6,7 +6,7 @@
 
 use crate::perturbation::fixed_to_f64;
 use crate::render::{ESCAPE_RADIUS_SQR, MAX_AUTO_ITERATIONS, MAX_ZOOM};
-use crate::{ReferenceOrbit, Scaled, Viewport, Zoom};
+use crate::{Formula, ReferenceOrbit, Scaled, Viewport, Zoom};
 use num_bigint::BigInt;
 use rayon::prelude::*;
 use std::cmp::Ordering;
@@ -344,6 +344,7 @@ fn resolve(view: &Viewport, aspect: f64, nucleus: &Nucleus) -> Minibrot {
         center_x: x,
         center_y: y,
         zoom: framed_zoom(size, aspect),
+        formula: Formula::Mandelbrot,
     };
     let Complex(dx, dy) = nucleus.size.scale(-0.75 / view.width().to_f64());
     Minibrot {
@@ -353,8 +354,12 @@ fn resolve(view: &Viewport, aspect: f64, nucleus: &Nucleus) -> Minibrot {
 }
 
 /// The nearest minibrot to the center of a view of `height / width` = `aspect` that is much
-/// smaller than it, with larger ones counting as nearer. Periods go up to `max_iterations`.
+/// smaller than it, with larger ones counting as nearer. Periods go up to `max_iterations`. Only for the Mandelbrot set.
 pub fn find_minibrot(view: &Viewport, aspect: f64, max_iterations: usize) -> Option<Minibrot> {
+    // The search relies on complex derivatives
+    if view.formula != Formula::Mandelbrot {
+        return None;
+    }
     let max_period = max_iterations.clamp(1, MAX_PERIOD);
     let mut searched = view.clone();
     loop {
@@ -428,6 +433,10 @@ mod tests {
     fn finds_minibrots_from_every_preset() {
         for (name, ..) in PRESETS {
             let view = preset(name).unwrap();
+            if view.formula != Formula::Mandelbrot {
+                assert_eq!(find_minibrot(&view, 0.75, 1500), None);
+                continue;
+            }
             let limit = auto_iterations(&view, 64, 48);
             let found = find_minibrot(&view, 0.75, limit).unwrap();
             assert!(found.view.zoom > view.zoom, "{name}");
