@@ -1,4 +1,5 @@
 use crate::bla::{self, Tabled};
+use crate::deep::{Big, with_shared_exponent};
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
 use crate::scaled::Scaled;
@@ -53,14 +54,16 @@ pub struct ReferenceOrbit {
     formula: Formula,
     center_x: Coordinate,
     center_y: Coordinate,
-    max_iterations: usize,
     frac_bits: u32,
     /// The last point, in fixed point with `frac_bits` fractional bits, unless only the
     /// rounded points are known
     last: Option<(BigInt, BigInt)>,
+    /// They end early where the orbit escapes or closes: see [`closes`](Self::closes)
     points: Vec<(f64, f64)>,
     /// The points that f64 cannot hold, or not all of, by their indices
     tiny: Vec<TinyPoint>,
+    /// The derivative of the last point by c
+    slope: Big<Matrix>,
     /// The largest offset from the reference that `bla` is valid for
     reach: f64,
     bla: bla::AnyTable,
@@ -80,8 +83,14 @@ const MIN_REACH: f64 = 1e-250;
 /// Points smaller than this are kept in full.
 const TINY: f64 = 1e-150;
 
-fn max_offset(view: &Viewport, aspect: f64) -> f64 {
-    (view.width().to_f64() * (1.0 + aspect) / 2.0).max(MIN_REACH)
+/// The largest offset of a pixel from the center of `view`.
+fn view_reach(view: &Viewport, aspect: f64) -> Scaled {
+    view.width() * Scaled::from((1.0 + aspect) / 2.0)
+}
+
+/// How far a table has to reach for offsets up to `farthest`.
+fn table_reach(farthest: Scaled) -> f64 {
+    farthest.to_f64().max(MIN_REACH)
 }
 
 fn zoom_bits(zoom: Zoom) -> u32 {
@@ -99,61 +108,99 @@ fn has_escaped(points: &[(f64, f64)]) -> bool {
 
 impl ReferenceOrbit {
     pub fn compute(view: &Viewport, max_iterations: usize, aspect: f64) -> Self {
+        let farthest = view_reach(view, aspect);
         let mut orbit = Self {
             last: Some((BigInt::ZERO, BigInt::ZERO)),
             ..Self::from_points(
                 view.formula,
                 (view.center_x.clone(), view.center_y.clone()),
                 precision_bits(view.zoom),
-                max_offset(view, aspect),
-                0,
+                table_reach(farthest),
                 vec![(0.0, 0.0)],
                 Vec::new(),
             )
         };
-        orbit.extend(max_iterations);
+        orbit.extend(max_iterations, farthest);
         orbit
     }
 
     /// An orbit another [`ReferenceOrbit`] computed, given its [`center`](Self::center),
     /// [`frac_bits`](Self::frac_bits), [`reach`](Self::reach) and
-    /// [`points_within`](Self::points_within) the limit and
+    /// [`points_within`](Self::points_within) a limit and
     /// [`tiny_points_within`](Self::tiny_points_within). It cannot be extended.
     pub fn from_points(
         formula: Formula,
         (center_x, center_y): (Coordinate, Coordinate),
         frac_bits: u32,
         reach: f64,
-        max_iterations: usize,
         points: Vec<(f64, f64)>,
         tiny: Vec<TinyPoint>,
     ) -> Self {
         let mut bla = bla::AnyTable::new(formula);
         bla.extend(formula, &points, reach);
-        Self {
+        let mut orbit = Self {
             formula,
+            slope: Big::new(Matrix::ZERO, 0),
             center_x,
             center_y,
-            max_iterations,
             frac_bits,
             last: None,
             bla,
             points,
             tiny,
             reach,
+        };
+        for m in 0..orbit.points.len() - 1 {
+            orbit.slope = orbit.next_slope(m);
         }
+        orbit
     }
 
-    /// The same orbit followed up to a higher iteration limit, if its exact state is known.
-    fn extended(&self, max_iterations: usize) -> Option<Self> {
+    /// The derivative by c of the point after z_m, whose own is `slope`.
+    fn next_slope(&self, m: usize) -> Big<Matrix> {
+        let (z, exponent) = with_shared_exponent(self.point(m));
+        let step = with_map!(self.formula, M => M::slope(z).matrix());
+        self.slope
+            .then(step, exponent)
+            .plus(Big::new(Matrix::ONE, 0))
+    }
+
+    /// Whether the last point is so close to 0 that a point within `reach` of the reference gets
+    /// there exactly, as the center of a minibrot does after each of its periods.
+    ///
+    /// Pixels rebase onto the start of the orbit at its end. Here that rounds them by no more
+    /// than moving them by a rounding error of `reach` would, and hardly any skip leads past
+    /// such a point, so one period serves as well as an orbit up to the limit.
+    fn closes(&self, reach: Scaled) -> bool {
+        if self.points.len() == 1 {
+            return false;
+        }
+        let (x, y) = self.point(self.points.len() - 1);
+        let spread = self.slope.least_stretch() * reach;
+        x * x + y * y <= spread * spread
+    }
+
+    /// Whether pixels up to `reach` away can be followed up to `max_iterations`.
+    fn suffices(&self, max_iterations: usize, reach: Scaled) -> bool {
+        self.points.len() > max_iterations || has_escaped(&self.points) || self.closes(reach)
+    }
+
+    /// Whether the orbit would be longer with a higher limit.
+    fn may_grow(&self) -> bool {
+        !self.suffices(usize::MAX, self.reach.into())
+    }
+
+    /// The same orbit followed until it [`suffices`](Self::suffices), if its exact state is
+    /// known.
+    fn extended(&self, max_iterations: usize, reach: Scaled) -> Option<Self> {
         self.last.as_ref()?;
         let mut orbit = self.clone();
-        orbit.extend(max_iterations);
+        orbit.extend(max_iterations, reach);
         Some(orbit)
     }
 
-    fn extend(&mut self, max_iterations: usize) {
-        let Some((zr, zi)) = &mut self.last else {
+    fn extend(&mut self, max_iterations: usize, reach: Scaled) {
+        let Some((mut zr, mut zi)) = self.last.take() else {
             return;
         };
         let frac_bits = self.frac_bits;
@@ -161,15 +208,14 @@ impl ReferenceOrbit {
         let (real, imaginary) = self.formula.folds();
         let cr = self.center_x.to_fixed(frac_bits);
         let ci = self.center_y.to_fixed(frac_bits);
-        self.points
-            .reserve_exact((max_iterations + 1).saturating_sub(self.points.len()));
-        while self.points.len() <= max_iterations && !has_escaped(&self.points) {
-            let zr2 = (&*zr * &*zr) >> shift;
-            let zi2 = (&*zi * &*zi) >> shift;
-            let zri = (&*zr * &*zi) >> (shift - 1);
-            *zr = real.apply_exact(zr2 - zi2) + &cr;
-            *zi = imaginary.apply_exact(zri) + &ci;
-            let (x, y) = (fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits));
+        while !self.suffices(max_iterations, reach) {
+            self.slope = self.next_slope(self.points.len() - 1);
+            let zr2 = (&zr * &zr) >> shift;
+            let zi2 = (&zi * &zi) >> shift;
+            let zri = (&zr * &zi) >> (shift - 1);
+            zr = real.apply_exact(zr2 - zi2) + &cr;
+            zi = imaginary.apply_exact(zri) + &ci;
+            let (x, y) = (fixed_to_f64(&zr, frac_bits), fixed_to_f64(&zi, frac_bits));
             // Folds also depend on the sign of the smaller part
             let is_tiny = |part: f64| part.abs() < TINY;
             let folds = self.formula != Formula::Mandelbrot;
@@ -177,29 +223,31 @@ impl ReferenceOrbit {
                 let part = |fixed: &BigInt| Scaled::from_fixed(fixed, frac_bits).parts();
                 self.tiny.push(TinyPoint {
                     index: self.points.len(),
-                    x: part(zr),
-                    y: part(zi),
+                    x: part(&zr),
+                    y: part(&zi),
                 });
             }
             self.points.push((x, y));
         }
-        self.max_iterations = max_iterations;
+        self.last = Some((zr, zi));
         self.bla.extend(self.formula, &self.points, self.reach);
     }
 
     /// The same orbit with a table for offsets up to `reach`.
     fn reaching(&self, reach: f64) -> Self {
+        let mut bla = bla::AnyTable::new(self.formula);
+        bla.extend(self.formula, &self.points, reach);
         Self {
+            formula: self.formula,
+            center_x: self.center_x.clone(),
+            center_y: self.center_y.clone(),
+            frac_bits: self.frac_bits,
             last: self.last.clone(),
-            ..Self::from_points(
-                self.formula,
-                (self.center_x.clone(), self.center_y.clone()),
-                self.frac_bits,
-                reach,
-                self.max_iterations,
-                self.points.clone(),
-                self.tiny.clone(),
-            )
+            points: self.points.clone(),
+            tiny: self.tiny.clone(),
+            slope: self.slope,
+            reach,
+            bla,
         }
     }
 
@@ -220,11 +268,12 @@ impl ReferenceOrbit {
         if shift > MAX_SHIFT {
             return None;
         }
+        let farthest = view_reach(view, aspect) + width * Scaled::from(shift);
         let mut orbit = self.clone();
-        if orbit.max_iterations < max_iterations {
-            orbit = Arc::new(orbit.extended(max_iterations)?);
+        if !orbit.suffices(max_iterations, farthest) {
+            orbit = Arc::new(orbit.extended(max_iterations, farthest)?);
         }
-        let needed = max_offset(view, aspect) + shift * width.to_f64();
+        let needed = table_reach(farthest);
         if !(needed..=needed * MAX_SPARE_REACH).contains(&orbit.reach) {
             orbit = Arc::new(orbit.reaching(needed * SPARE_REACH));
         }
@@ -360,7 +409,8 @@ impl ReferenceOrbit {
         self.center() == other.center()
             && self.frac_bits == other.frac_bits
             && self.reach == other.reach
-            && self.points.len() >= other.points.len()
+            && (self.points.len() == other.points.len()
+                || self.points.len() > other.points.len() && other.may_grow())
     }
 
     fn iterate<const TRACK_DERIVATIVE: bool, const SKIP: bool, const DETECT_INTERIOR: bool>(
@@ -398,7 +448,7 @@ impl ReferenceOrbit {
         } = *progress;
         let mut derivative = M::Linear::ONE;
         let mut contraction = Contraction(M::Linear::from_matrix(progress.contraction));
-        let grows = DETECT_INTERIOR && !has_escaped(orbit);
+        let grows = DETECT_INTERIOR && self.may_grow();
         macro_rules! save {
             () => {
                 *progress = Progress {
@@ -866,31 +916,81 @@ mod tests {
         for (x, y) in [(-0.1, 0.1), (-1.2494989, 0.030333), (0.2501, 0.0)] {
             let view = Viewport::from_f64(x, y, 1e12);
             let short = ReferenceOrbit::compute(&view, 200, 1.0);
-            let extended = short.extended(700).unwrap().extended(3000).unwrap();
+            let extended = short
+                .extended(700, short.reach.into())
+                .unwrap()
+                .extended(3000, short.reach.into())
+                .unwrap();
             let direct = ReferenceOrbit::compute(&view, 3000, 1.0);
             assert_eq!(extended.points, direct.points);
             assert_eq!(extended.last, direct.last);
             assert_eq!(extended.bla, direct.bla);
-            assert_eq!(extended.max_iterations, 3000);
         }
     }
 
     #[test]
     fn an_orbit_rebuilt_from_its_points_equals_the_original() {
         let view = seahorse(1e12);
-        let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 0.5));
+        let orbit = Arc::new(ReferenceOrbit::compute(&view, 400, 0.5));
         let rebuilt = Arc::new(ReferenceOrbit::from_points(
             view.formula,
             (view.center_x.clone(), view.center_y.clone()),
             orbit.frac_bits,
             orbit.reach,
-            3000,
             orbit.points.clone(),
             orbit.tiny.clone(),
         ));
         assert_eq!(rebuilt.points, orbit.points);
         assert_eq!(rebuilt.bla, orbit.bla);
-        assert!(rebuilt.serving(&view, 3000, 0.5).is_some());
-        assert!(rebuilt.serving(&view, 4000, 0.5).is_none());
+        assert!(rebuilt.serving(&view, 400, 0.5).is_some());
+        assert!(rebuilt.serving(&view, 450, 0.5).is_none());
+    }
+
+    #[test]
+    fn matches_exact_iteration_from_one_period() {
+        let view = Viewport {
+            center_x: "-1.75487766624669276004950889635852869189460661777279"
+                .parse()
+                .unwrap(),
+            center_y: "0".parse().unwrap(),
+            zoom: 60.0.into(),
+            formula: Formula::Mandelbrot,
+        };
+        assert_eq!(ReferenceOrbit::compute(&view, 400, 1.0).len(), 4);
+        assert_matches_exact(&view, 24, 400, 576 / 100);
+    }
+
+    #[test]
+    fn an_orbit_closes_after_the_period_of_the_minibrot_in_view() {
+        // Next to a minibrot of period 472, which the deeper view leaves behind
+        let view = seahorse(1e12);
+        let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 1.0));
+        assert_eq!(orbit.len(), 473);
+        assert!(Arc::ptr_eq(
+            &orbit.serving(&view, 100_000, 1.0).unwrap(),
+            &orbit
+        ));
+
+        let deeper = Viewport {
+            zoom: 1e18.into(),
+            ..view.clone()
+        };
+        let extended = orbit.serving(&deeper, 3000, 1.0).unwrap();
+        assert_eq!(extended.len(), 3001);
+        assert_eq!(extended.points[..473], orbit.points);
+        let direct = ReferenceOrbit::compute(&deeper, 3000, 1.0);
+        for (a, b) in extended.points.iter().zip(&direct.points) {
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-12);
+        }
+        let rebuilt = Arc::new(ReferenceOrbit::from_points(
+            view.formula,
+            (view.center_x.clone(), view.center_y.clone()),
+            orbit.frac_bits,
+            orbit.reach,
+            orbit.points.clone(),
+            orbit.tiny.clone(),
+        ));
+        assert!(rebuilt.serving(&view, 100_000, 1.0).is_some());
+        assert!(rebuilt.serving(&deeper, 3000, 1.0).is_none());
     }
 }

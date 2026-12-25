@@ -251,6 +251,26 @@ impl Linear for Complex {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Matrix(pub(crate) Complex, pub(crate) Complex);
 
+impl Matrix {
+    pub(crate) const ZERO: Self = Self((0.0, 0.0), (0.0, 0.0));
+
+    /// How much it scales vectors as a rotation, and as a reflection: it is the sum of both.
+    #[inline(always)]
+    fn parts(self) -> (f64, f64) {
+        let Self((a, b), (c, d)) = self;
+        (
+            length(0.5 * (a + d), 0.5 * (b - c)),
+            length(0.5 * (a - d), 0.5 * (b + c)),
+        )
+    }
+
+    /// The least it stretches any vector.
+    pub(crate) fn least_stretch(self) -> f64 {
+        let (rotation, reflection) = self.parts();
+        (rotation - reflection).abs()
+    }
+}
+
 impl Linear for Matrix {
     const ONE: Self = Self((1.0, 0.0), (0.0, 1.0));
 
@@ -278,9 +298,7 @@ impl Linear for Matrix {
     /// scaled, and some vector is stretched by both in the same direction.
     #[inline(always)]
     fn norm(self) -> f64 {
-        let Self((a, b), (c, d)) = self;
-        let rotation = length(0.5 * (a + d), 0.5 * (b - c));
-        let reflection = length(0.5 * (a - d), 0.5 * (b + c));
+        let (rotation, reflection) = self.parts();
         rotation + reflection
     }
 

@@ -1596,7 +1596,6 @@ mod tests {
             (x.clone(), y.clone()),
             orbit.frac_bits(),
             orbit.reach(),
-            full.max_iterations,
             orbit.points_within(full.max_iterations).to_vec(),
             orbit.tiny_points_within(full.max_iterations).to_vec(),
         );

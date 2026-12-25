@@ -7,7 +7,7 @@
 
 use crate::Zoom;
 use crate::bla::Tabled;
-use crate::formula::{Complex, Linear, Map, with_map};
+use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::{INTERIOR_CONTRACTION, ReferenceOrbit};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
 use crate::scaled::{Scaled, ldexp};
@@ -32,13 +32,13 @@ pub(crate) fn unit_exponent(zoom: Zoom) -> i32 {
 
 /// `mantissa * 2^exponent`, for vectors and linear maps.
 #[derive(Clone, Copy, Debug)]
-struct Big<L> {
+pub(crate) struct Big<L> {
     mantissa: L,
     exponent: i32,
 }
 
 impl<L: Linear> Big<L> {
-    fn new(mantissa: L, exponent: i32) -> Self {
+    pub(crate) fn new(mantissa: L, exponent: i32) -> Self {
         const RANGE_SQR: f64 = MANTISSA_RANGE * MANTISSA_RANGE;
         if (RANGE_SQR..=1.0 / RANGE_SQR).contains(&mantissa.norm_sqr()) {
             return Self { mantissa, exponent };
@@ -62,7 +62,7 @@ impl<L: Linear> Big<L> {
         }
     }
 
-    fn plus(self, other: Self) -> Self {
+    pub(crate) fn plus(self, other: Self) -> Self {
         let (large, small) = if self.exponent >= other.exponent {
             (self, other)
         } else {
@@ -76,7 +76,7 @@ impl<L: Linear> Big<L> {
     }
 
     /// `map`, times 2^`exponent`, after this one.
-    fn then(self, map: L, exponent: i32) -> Self {
+    pub(crate) fn then(self, map: L, exponent: i32) -> Self {
         Self::new(map.after(self.mantissa), self.exponent + exponent)
     }
 
@@ -91,6 +91,13 @@ pub(crate) fn with_shared_exponent((x, y): (Scaled, Scaled)) -> (Complex, i32) {
     let exponent = x.exponent().max(y.exponent());
     let part = |part: Scaled| (part * Scaled::pow2(-exponent)).to_f64();
     ((part(x), part(y)), exponent)
+}
+
+impl Big<Matrix> {
+    /// The least it stretches any vector.
+    pub(crate) fn least_stretch(self) -> Scaled {
+        Scaled::new(self.mantissa.least_stretch(), self.exponent)
+    }
 }
 
 impl Big<Complex> {
@@ -408,6 +415,7 @@ mod tests {
         assert_exact_up_to_rounding(&view, 12, 270 * 15);
         let orbit = ReferenceOrbit::compute(&view, 270 * 15, 1.0);
         assert!(!orbit.tiny_points_within(270 * 15).is_empty());
+        assert_eq!(orbit.len(), 271, "one period is enough");
     }
 
     /// At the tip of the real axis of every set, where orbits stay on the crease.

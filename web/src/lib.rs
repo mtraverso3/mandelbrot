@@ -246,7 +246,6 @@ pub fn share_orbit(
         (orbit_x.parse()?, orbit_y.parse()?),
         frac_bits,
         reach,
-        opts.max_iterations,
         points,
         tiny,
     );
