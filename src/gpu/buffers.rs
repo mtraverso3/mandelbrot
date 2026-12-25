@@ -198,7 +198,7 @@ impl Step {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct Sample {
     pub(super) iterations: u32,
-    norm_sqr: f32,
+    pub(super) norm_sqr: f32,
     normal: [f32; 2],
 }
 

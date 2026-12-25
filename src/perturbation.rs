@@ -8,12 +8,15 @@ const GUARD_BITS: u32 = 96;
 const INTERIOR_CONTRACTION: f64 = 1e-6;
 const CONTRACTION_CAP: f64 = 1e100;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ReferenceOrbit {
     center_x: Coordinate,
     center_y: Coordinate,
     max_iterations: usize,
     frac_bits: u32,
+    /// The last point, in fixed point with `frac_bits` fractional bits, unless only the
+    /// rounded points are known
+    last: Option<(BigInt, BigInt)>,
     points: Vec<(f64, f64)>,
     max_offset: f64,
     bla: bla::Table,
@@ -27,48 +30,83 @@ pub(crate) fn precision_bits(zoom: f64) -> u32 {
     zoom.log2().ceil().max(0.0) as u32 + GUARD_BITS
 }
 
+fn has_escaped(points: &[(f64, f64)]) -> bool {
+    let (x, y) = points[points.len() - 1];
+    x * x + y * y > ESCAPE_RADIUS_SQR
+}
+
 impl ReferenceOrbit {
     pub fn compute(view: &Viewport, max_iterations: usize, aspect: f64) -> Self {
-        let frac_bits = precision_bits(view.zoom);
-        let cr = view.center_x.to_fixed(frac_bits);
-        let ci = view.center_y.to_fixed(frac_bits);
-        let shift = frac_bits as usize;
+        let mut orbit = Self {
+            last: Some((BigInt::ZERO, BigInt::ZERO)),
+            ..Self::from_points(view, 0, aspect, vec![(0.0, 0.0)])
+        };
+        orbit.extend(max_iterations);
+        orbit
+    }
 
-        let mut points = Vec::with_capacity(max_iterations + 1);
-        let (mut zr, mut zi) = (BigInt::ZERO, BigInt::ZERO);
-        points.push((0.0, 0.0));
-        for _ in 0..max_iterations {
-            let zr2 = (&zr * &zr) >> shift;
-            let zi2 = (&zi * &zi) >> shift;
-            let zri = (&zr * &zi) >> (shift - 1);
-            zr = zr2 - zi2 + &cr;
-            zi = zri + &ci;
-
-            let point = (fixed_to_f64(&zr, frac_bits), fixed_to_f64(&zi, frac_bits));
-            points.push(point);
-            if point.0 * point.0 + point.1 * point.1 > ESCAPE_RADIUS_SQR {
-                break;
-            }
-        }
-
+    /// An orbit another [`ReferenceOrbit`] of the view computed, given its
+    /// [`points`](Self::points). It cannot be extended.
+    pub fn from_points(
+        view: &Viewport,
+        max_iterations: usize,
+        aspect: f64,
+        points: Vec<(f64, f64)>,
+    ) -> Self {
         let max_offset = max_offset(view, aspect);
         Self {
             center_x: view.center_x.clone(),
             center_y: view.center_y.clone(),
             max_iterations,
-            frac_bits,
+            frac_bits: precision_bits(view.zoom),
+            last: None,
             bla: bla::Table::new(&points, max_offset),
             points,
             max_offset,
         }
     }
 
-    pub fn matches(&self, view: &Viewport, max_iterations: usize, aspect: f64) -> bool {
+    /// The same orbit followed up to a higher iteration limit, if its exact state is known.
+    pub fn extended(&self, max_iterations: usize) -> Option<Self> {
+        self.last.as_ref()?;
+        let mut orbit = self.clone();
+        orbit.extend(max_iterations);
+        Some(orbit)
+    }
+
+    fn extend(&mut self, max_iterations: usize) {
+        let Some((zr, zi)) = &mut self.last else {
+            return;
+        };
+        let frac_bits = self.frac_bits;
+        let shift = frac_bits as usize;
+        let cr = self.center_x.to_fixed(frac_bits);
+        let ci = self.center_y.to_fixed(frac_bits);
+        self.points
+            .reserve_exact((max_iterations + 1).saturating_sub(self.points.len()));
+        while self.points.len() <= max_iterations && !has_escaped(&self.points) {
+            let zr2 = (&*zr * &*zr) >> shift;
+            let zi2 = (&*zi * &*zi) >> shift;
+            let zri = (&*zr * &*zi) >> (shift - 1);
+            *zr = zr2 - zi2 + &cr;
+            *zi = zri + &ci;
+            self.points
+                .push((fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits)));
+        }
+        self.max_iterations = max_iterations;
+        self.bla.extend(&self.points, self.max_offset);
+    }
+
+    /// Whether this orbit serves `view`, once extended if it stops short of the limit.
+    pub fn covers(&self, view: &Viewport, aspect: f64) -> bool {
         self.center_x == view.center_x
             && self.center_y == view.center_y
-            && self.max_iterations == max_iterations
             && self.frac_bits >= precision_bits(view.zoom)
             && self.max_offset >= max_offset(view, aspect)
+    }
+
+    pub fn max_iterations(&self) -> usize {
+        self.max_iterations
     }
 
     pub fn len(&self) -> usize {
@@ -79,8 +117,7 @@ impl ReferenceOrbit {
         self.points.is_empty()
     }
 
-    #[cfg(feature = "gpu")]
-    pub(crate) fn points(&self) -> &[(f64, f64)] {
+    pub fn points(&self) -> &[(f64, f64)] {
         &self.points
     }
 
@@ -394,23 +431,47 @@ mod tests {
     }
 
     #[test]
-    fn matches_requires_same_center_and_coverage() {
+    fn covers_requires_same_center_and_coverage() {
         let view = Viewport::from_f64(-0.1, 0.1, 1e12);
         let orbit = ReferenceOrbit::compute(&view, 500, 1.0);
-        assert!(orbit.matches(&view, 500, 1.0));
-        assert!(orbit.matches(&view, 500, 0.5));
-        assert!(!orbit.matches(&view, 500, 2.0));
+        assert!(orbit.covers(&view, 1.0));
+        assert!(orbit.covers(&view, 0.5));
+        assert!(!orbit.covers(&view, 2.0));
         let wider = Viewport {
             zoom: 1e11,
             ..view.clone()
         };
-        assert!(!orbit.matches(&wider, 500, 1.0));
+        assert!(!orbit.covers(&wider, 1.0));
         let deeper = Viewport {
             zoom: 1e40,
             ..view.clone()
         };
-        assert!(!orbit.matches(&deeper, 500, 1.0));
-        assert!(!orbit.matches(&view, 501, 1.0));
-        assert!(!orbit.matches(&Viewport::from_f64(-0.1, 0.2, 1e12), 500, 1.0));
+        assert!(!orbit.covers(&deeper, 1.0));
+        assert!(!orbit.covers(&Viewport::from_f64(-0.1, 0.2, 1e12), 1.0));
+    }
+
+    #[test]
+    fn an_extended_orbit_equals_one_computed_directly() {
+        for (x, y) in [(-0.1, 0.1), (-1.2494989, 0.030333), (0.2501, 0.0)] {
+            let view = Viewport::from_f64(x, y, 1e12);
+            let short = ReferenceOrbit::compute(&view, 200, 1.0);
+            let extended = short.extended(700).unwrap().extended(3000).unwrap();
+            let direct = ReferenceOrbit::compute(&view, 3000, 1.0);
+            assert_eq!(extended.points, direct.points);
+            assert_eq!(extended.last, direct.last);
+            assert_eq!(extended.bla, direct.bla);
+            assert_eq!(extended.max_iterations, 3000);
+        }
+    }
+
+    #[test]
+    fn an_orbit_rebuilt_from_its_points_equals_the_original() {
+        let view = Viewport::from_f64(-1.2494989, 0.030333, 1e12);
+        let orbit = ReferenceOrbit::compute(&view, 3000, 0.5);
+        let rebuilt = ReferenceOrbit::from_points(&view, 3000, 0.5, orbit.points.clone());
+        assert_eq!(rebuilt.points, orbit.points);
+        assert_eq!(rebuilt.bla, orbit.bla);
+        assert!(rebuilt.covers(&view, 0.5));
+        assert!(rebuilt.extended(4000).is_none());
     }
 }

@@ -1,5 +1,5 @@
 use crate::{bands, options, supersample, viewport};
-use mandelbrot::{GpuError, GpuRenderer, Renderer};
+use mandelbrot::{ColorBands, GpuError, GpuRenderer, RenderOptions, Renderer};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -13,8 +13,21 @@ pub struct GpuViewer {
 struct Inner {
     gpu: GpuRenderer,
     generation: Cell<u32>,
-    // A preview and its full render share a reference orbit and color bands
-    last: RefCell<Option<Renderer>>,
+    // Choosing a view's iterations and bands, its preview, full render and refinement share a
+    // reference orbit and one probe
+    last: RefCell<Option<Rc<Renderer>>>,
+}
+
+impl Inner {
+    fn last(&self) -> Option<Rc<Renderer>> {
+        self.last.borrow().clone()
+    }
+
+    fn keep(&self, renderer: Renderer) -> Rc<Renderer> {
+        let renderer = Rc::new(renderer);
+        *self.last.borrow_mut() = Some(renderer.clone());
+        renderer
+    }
 }
 
 /// Named `TooLarge` when only this view is beyond the GPU, rather than the GPU failing.
@@ -67,19 +80,67 @@ impl GpuViewer {
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
+        let opts = RenderOptions {
+            width,
+            height,
+            ..RenderOptions::default()
+        };
         Ok(wasm_bindgen_futures::future_to_promise(async move {
-            let limit = inner
+            let renderer = inner
                 .gpu
-                .auto_iterations_async(&view, width, height, || {
+                .choosing_iterations(&view, &opts, inner.last().as_deref(), None, || {
                     inner.generation.get() != generation
                 })
                 .await
                 .map_err(js_error)?;
-            Ok(limit.map_or(JsValue::UNDEFINED, |limit| (limit as u32).into()))
+            Ok(renderer.map_or(JsValue::UNDEFINED, |renderer| {
+                (inner.keep(renderer).max_iterations() as u32).into()
+            }))
         }))
     }
 
-    /// Calls `on_rows(firstRow, rgba, [bandScale, bandPhase])` for each band as it finishes.
+    /// Resolves to the `[scale, phase]` to color the view with, carried on from the given
+    /// bands unless they are NaN, or to `undefined` if a later call cancelled it.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = chooseBands)]
+    pub fn choose_bands(
+        &self,
+        center_x: &str,
+        center_y: &str,
+        zoom: f64,
+        width: u32,
+        height: u32,
+        max_iterations: u32,
+        band_scale: f64,
+        band_phase: f64,
+    ) -> Result<js_sys::Promise, JsError> {
+        let bands = bands(band_scale, band_phase);
+        let view = viewport(center_x, center_y, zoom)?;
+        let opts = RenderOptions {
+            width,
+            height,
+            max_iterations: max_iterations as usize,
+            ..RenderOptions::default()
+        };
+        self.cancel();
+        let inner = self.inner.clone();
+        let generation = inner.generation.get();
+        Ok(wasm_bindgen_futures::future_to_promise(async move {
+            let renderer = inner
+                .gpu
+                .continuing(&view, &opts, inner.last().as_deref(), bands, || {
+                    inner.generation.get() != generation
+                })
+                .await
+                .map_err(js_error)?;
+            Ok(renderer.map_or(JsValue::UNDEFINED, |renderer| {
+                let bands = inner.keep(renderer).color_bands();
+                js_sys::Float64Array::from(&[bands.scale, bands.phase][..]).into()
+            }))
+        }))
+    }
+
+    /// Calls `on_rows(firstRow, rgba)` for each band as it finishes.
     /// Resolves to whether the render finished, rather than being cancelled by a later one.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -96,16 +157,18 @@ impl GpuViewer {
         band_phase: f64,
         on_rows: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
-        let bands = bands(band_scale, band_phase);
+        let bands = ColorBands {
+            scale: band_scale,
+            phase: band_phase,
+        };
         let view = viewport(center_x, center_y, zoom)?;
         let opts = options(width, height, max_iterations, normal_shading, palette);
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
         Ok(wasm_bindgen_futures::future_to_promise(async move {
-            let renderer = Renderer::continuing(&view, &opts, inner.last.borrow().as_ref(), bands);
-            let used = renderer.color_bands();
-            let used = js_sys::Float64Array::from(&[used.scale, used.phase][..]);
+            let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
+            let renderer = inner.keep(renderer);
             let finished = inner
                 .gpu
                 .render_rows(
@@ -113,12 +176,11 @@ impl GpuViewer {
                     || inner.generation.get() != generation,
                     |first_row, rgba| {
                         let rgba = js_sys::Uint8Array::from(rgba);
-                        let _ = on_rows.call3(&JsValue::NULL, &first_row.into(), &rgba, &used);
+                        let _ = on_rows.call2(&JsValue::NULL, &first_row.into(), &rgba);
                     },
                 )
                 .await
                 .map_err(js_error)?;
-            *inner.last.borrow_mut() = Some(renderer);
             Ok(finished.into())
         }))
     }
@@ -143,7 +205,10 @@ impl GpuViewer {
         round: u32,
         on_pixels: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
-        let bands = bands(band_scale, band_phase);
+        let bands = ColorBands {
+            scale: band_scale,
+            phase: band_phase,
+        };
         let view = viewport(center_x, center_y, zoom)?;
         let opts = options(width, height, max_iterations, normal_shading, palette);
         let samples = samples.max(1);
@@ -152,7 +217,8 @@ impl GpuViewer {
         let inner = self.inner.clone();
         let generation = inner.generation.get();
         Ok(wasm_bindgen_futures::future_to_promise(async move {
-            let renderer = Renderer::continuing(&view, &opts, inner.last.borrow().as_ref(), bands);
+            let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
+            let renderer = inner.keep(renderer);
             let mut pending = Vec::new();
             let mut done = 0u32;
             let finished = inner
@@ -174,7 +240,6 @@ impl GpuViewer {
                 )
                 .await
                 .map_err(js_error)?;
-            *inner.last.borrow_mut() = Some(renderer);
             Ok(finished.into())
         }))
     }

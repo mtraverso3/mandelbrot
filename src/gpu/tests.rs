@@ -373,6 +373,61 @@ fn auto_iterations_match_the_cpu() {
     }
 }
 
+#[test]
+fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
+    let gpu = GpuRenderer::new().unwrap();
+    for (view, max_iterations) in [
+        (preset("mandelbrot").unwrap(), 1500),
+        (preset("spirals").unwrap(), 6000),
+        (deep_seahorse(), 24000),
+        (misiurewicz_i(1e40), 1500),
+    ] {
+        let opts = RenderOptions {
+            width: 400,
+            height: 300,
+            max_iterations,
+            ..RenderOptions::default()
+        };
+        let on_gpu = pollster::block_on(gpu.continuing(&view, &opts, None, None, || false));
+        let actual = on_gpu.unwrap().unwrap().color_bands();
+        let expected = Renderer::new(&view, &opts).color_bands();
+        eprintln!("zoom {:e}: {actual:?}, on the CPU {expected:?}", view.zoom);
+        assert!((actual.scale / expected.scale - 1.0).abs() < 0.05);
+        assert!((actual.phase - expected.phase).abs() < 0.2);
+    }
+}
+
+/// A view is probed once: its preview, full render and refinement take over the bands and the
+/// orbit of the renderer that chose its iterations.
+#[test]
+fn renders_of_a_view_share_its_setup() {
+    let gpu = GpuRenderer::new().unwrap();
+    for view in [preset("mini-mandelbrot").unwrap(), deep_seahorse()] {
+        let opts = RenderOptions {
+            width: 390,
+            height: 844,
+            ..RenderOptions::default()
+        };
+        let chosen =
+            pollster::block_on(gpu.choosing_iterations(&view, &opts, None, None, || false));
+        let chosen = chosen.unwrap().unwrap();
+        let opts = *chosen.options();
+        let again = pollster::block_on(gpu.continuing(&view, &opts, Some(&chosen), None, || false));
+        let again = again.unwrap().unwrap();
+        assert_eq!(again.color_bands(), chosen.color_bands());
+        let preview = RenderOptions {
+            width: 98,
+            height: 211,
+            ..opts
+        };
+        let preview = Renderer::for_gpu(&view, &preview, Some(&chosen), chosen.color_bands());
+        assert_eq!(preview.color_bands(), chosen.color_bands());
+        let orbit = |r: &Renderer| r.reference_orbit().unwrap().clone();
+        assert!(Arc::ptr_eq(&orbit(&preview), &orbit(&chosen)));
+        assert!(Arc::ptr_eq(&orbit(&again), &orbit(&chosen)));
+    }
+}
+
 /// With one iteration, only the main cardioid and bulb test can make a pixel interior.
 #[test]
 fn bulb_test_matches_the_cpu_on_their_boundaries() {
@@ -401,7 +456,7 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
                 shading: Shading::Flat,
                 palette: Palette::Classic,
             };
-            let renderer = Renderer::unprobed(&view, &opts);
+            let renderer = Renderer::unprobed_for_gpu(&view, &opts, None).of_probe();
             let actual = samples(&gpu, &renderer, Variant::new(&renderer), CHUNKING);
             let size = renderer.pixel_size();
             let (cx, cy) = (view.center_x.to_f64(), view.center_y.to_f64());

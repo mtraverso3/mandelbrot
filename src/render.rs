@@ -3,6 +3,7 @@ use crate::color::{self, INTERIOR, Palette};
 use crate::perturbation::{Contraction, ReferenceOrbit};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,13 +79,13 @@ pub(crate) const ESCAPE_RADIUS_SQR: f64 = 100.0 * 100.0;
 pub const PERTURBATION_ZOOM: f64 = 1e10;
 pub const MAX_ZOOM: f64 = 1e250;
 const LANES: usize = 8;
-pub(crate) const PROBE_COLUMNS: usize = 64;
+const PROBE_COLUMNS: usize = 64;
 const MIN_BANDS: f64 = 4.0;
 const MAX_BANDS: f64 = 48.0;
 const ANCHOR_POSITION: f64 = 4.0;
 const MIN_PROBE_ESCAPES: usize = 32;
 pub const MAX_AUTO_ITERATIONS: usize = 400_000;
-pub(crate) const UNDECIDED_FRACTION: f64 = 0.01;
+const UNDECIDED_FRACTION: f64 = 0.01;
 pub(crate) const CYCLE_CHECK_START: usize = 16;
 pub(crate) const BASE_VIEW_WIDTH: f64 = 3.0;
 const LIGHT_ANGLE_DEGREES: f64 = 45.0;
@@ -97,70 +98,113 @@ pub struct ColorBands {
     pub phase: f64,
 }
 
-fn color_bands(zoom_width: f64, smooth: &mut [f64]) -> (f64, f64) {
-    if smooth.len() < MIN_PROBE_ESCAPES {
-        return (zoom_width, 0.0);
+/// What a coarse grid of a view's points tells about it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probe {
+    spread: Option<Spread>,
+    /// Whether too many points neither escaped nor are known to be interior
+    undecided: bool,
+}
+
+impl Probe {
+    pub(crate) fn new(outcomes: &[Outcome]) -> Self {
+        let mut smooth: Vec<f64> = outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                Outcome::Escaped(escape) => Some(escape.smooth_iterations()),
+                _ => None,
+            })
+            .collect();
+        let undecided = outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, Outcome::Undecided))
+            .count();
+        Self {
+            spread: Spread::of(&mut smooth),
+            undecided: undecided as f64 > UNDECIDED_FRACTION * outcomes.len() as f64,
+        }
     }
-    smooth.sort_by(f64::total_cmp);
-    let percentile = |p: f64| smooth[((smooth.len() - 1) as f64 * p).round() as usize];
-    let (low, high) = (percentile(0.1), percentile(0.9));
-    let spread = high - low;
-    if spread <= 0.0 {
-        return (zoom_width, 0.0);
+
+    /// Bands carried on from `previous`, or chosen afresh.
+    fn color_bands(&self, zoom_width: f64, previous: Option<ColorBands>) -> ColorBands {
+        match previous {
+            Some(previous) => continue_bands(previous, self.spread),
+            None => color_bands(zoom_width, self.spread),
+        }
     }
-    let width = zoom_width.clamp(spread / MAX_BANDS, spread / MIN_BANDS);
+}
+
+/// Percentiles of the smooth iteration counts of a view's escapes, 10% to 90%.
+#[derive(Clone, Copy, Debug)]
+struct Spread {
+    low: f64,
+    median: f64,
+    high: f64,
+}
+
+impl Spread {
+    /// `None` when too few points escaped, or all alike, to choose bands from.
+    fn of(smooth: &mut [f64]) -> Option<Self> {
+        if smooth.len() < MIN_PROBE_ESCAPES {
+            return None;
+        }
+        smooth.sort_by(f64::total_cmp);
+        let percentile = |p: f64| smooth[((smooth.len() - 1) as f64 * p).round() as usize];
+        let (low, median, high) = (percentile(0.1), percentile(0.5), percentile(0.9));
+        (high > low).then_some(Self { low, median, high })
+    }
+
+    fn clamp_scale(&self, scale: f64) -> f64 {
+        let spread = self.high - self.low;
+        scale.clamp(spread / MAX_BANDS, spread / MIN_BANDS)
+    }
+}
+
+fn color_bands(zoom_width: f64, spread: Option<Spread>) -> ColorBands {
+    let Some(spread) = spread else {
+        return ColorBands {
+            scale: zoom_width,
+            phase: 0.0,
+        };
+    };
+    let scale = spread.clamp_scale(zoom_width);
     // Blending the anchor in with the clamp keeps colors continuous while zooming
-    let anchoring = 1.0 - width.min(zoom_width) / width.max(zoom_width);
-    (width, anchoring * (ANCHOR_POSITION - low / width))
+    let anchoring = 1.0 - scale.min(zoom_width) / scale.max(zoom_width);
+    ColorBands {
+        scale,
+        phase: anchoring * (ANCHOR_POSITION - spread.low / scale),
+    }
 }
 
 /// Keeps `previous` where its bands suit the view, so points keep their colors while zooming,
 /// and otherwise changes the scale as little as possible while the median escape keeps its color.
-fn continue_bands(previous: ColorBands, smooth: &mut [f64]) -> ColorBands {
-    if smooth.len() < MIN_PROBE_ESCAPES {
+fn continue_bands(previous: ColorBands, spread: Option<Spread>) -> ColorBands {
+    let Some(spread) = spread else {
         return previous;
-    }
-    smooth.sort_by(f64::total_cmp);
-    let percentile = |p: f64| smooth[((smooth.len() - 1) as f64 * p).round() as usize];
-    let (low, median, high) = (percentile(0.1), percentile(0.5), percentile(0.9));
-    let spread = high - low;
-    if spread <= 0.0 {
-        return previous;
-    }
-    let scale = previous.scale.clamp(spread / MAX_BANDS, spread / MIN_BANDS);
+    };
+    let scale = spread.clamp_scale(previous.scale);
     if scale == previous.scale {
         return previous;
     }
     ColorBands {
         scale,
-        phase: previous.phase + median / previous.scale - median / scale,
+        phase: previous.phase + spread.median / previous.scale - spread.median / scale,
     }
 }
 
 /// The lowest limit, from the default up by factors of 4, at which almost every point of the
 /// view is known to escape or to be interior.
 pub fn auto_iterations(view: &Viewport, width: u32, height: u32) -> usize {
-    let mut limit = RenderOptions::default().max_iterations;
-    while limit * 4 <= MAX_AUTO_ITERATIONS {
-        let opts = RenderOptions {
-            width,
-            height,
-            max_iterations: limit,
-            shading: Shading::Flat,
-            palette: Palette::Classic,
-        };
-        let renderer = Renderer::new(view, &opts);
-        let points = PROBE_COLUMNS * probe_rows(width, height);
-        if renderer.undecided as f64 <= UNDECIDED_FRACTION * points as f64 {
-            break;
-        }
-        limit *= 4;
-    }
-    limit
+    let opts = RenderOptions {
+        width,
+        height,
+        ..RenderOptions::default()
+    };
+    Renderer::choosing_iterations(view, &opts, None, None).max_iterations()
 }
 
 /// Rows of the grid of points that choose color bands and iteration limits.
-pub(crate) fn probe_rows(width: u32, height: u32) -> usize {
+fn probe_rows(width: u32, height: u32) -> usize {
     let aspect = height as f64 / width as f64;
     ((PROBE_COLUMNS as f64 * aspect).round() as usize).clamp(1, 4 * PROBE_COLUMNS)
 }
@@ -173,12 +217,36 @@ pub fn render_rows(view: &Viewport, opts: &RenderOptions, first_row: u32, rows: 
     Renderer::new(view, opts).render_rows(first_row, rows);
 }
 
+/// Rounded up so slightly different resolutions of a view can share one orbit.
+fn orbit_aspect(opts: &RenderOptions) -> f64 {
+    (opts.height as f64 / opts.width.max(1) as f64 * 8.0).ceil() / 8.0
+}
+
+/// The orbit `previous` used if it serves this view too, followed further if need be.
+fn reference_orbit(
+    view: &Viewport,
+    opts: &RenderOptions,
+    previous: Option<&Renderer>,
+) -> Arc<ReferenceOrbit> {
+    let aspect = orbit_aspect(opts);
+    let limit = opts.max_iterations;
+    previous
+        .and_then(|p| p.orbit.as_ref())
+        .filter(|orbit| orbit.covers(view, aspect))
+        .and_then(|orbit| match orbit.max_iterations().cmp(&limit) {
+            Ordering::Equal => Some(orbit.clone()),
+            Ordering::Less => orbit.extended(limit).map(Arc::new),
+            Ordering::Greater => None,
+        })
+        .unwrap_or_else(|| Arc::new(ReferenceOrbit::compute(view, limit, aspect)))
+}
+
 pub struct Renderer {
     view: Viewport,
     opts: RenderOptions,
     frame: Frame,
     orbit: Option<Arc<ReferenceOrbit>>,
-    undecided: usize,
+    probe: Option<Probe>,
 }
 
 impl Renderer {
@@ -188,6 +256,10 @@ impl Renderer {
 
     pub fn view(&self) -> &Viewport {
         &self.view
+    }
+
+    pub fn max_iterations(&self) -> usize {
+        self.opts.max_iterations
     }
 
     pub fn reusing(view: &Viewport, opts: &RenderOptions, previous: Option<&Renderer>) -> Self {
@@ -202,62 +274,104 @@ impl Renderer {
         previous: Option<&Renderer>,
         bands: Option<ColorBands>,
     ) -> Self {
-        // Rounded up so slightly different resolutions of a view can share one orbit
-        let aspect = (opts.height as f64 / opts.width.max(1) as f64 * 8.0).ceil() / 8.0;
-        let orbit = (view.zoom >= PERTURBATION_ZOOM).then(|| {
-            match previous.and_then(|p| p.orbit.as_ref()) {
-                Some(orbit) if orbit.matches(view, opts.max_iterations, aspect) => orbit.clone(),
-                _ => Arc::new(ReferenceOrbit::compute(view, opts.max_iterations, aspect)),
-            }
-        });
-        let mut renderer = Self {
+        let mut renderer = Self::unprobed(view, opts, previous);
+        let probe = match renderer.probe {
+            Some(probe) => probe,
+            None => Probe::new(&renderer.probe_outcomes()),
+        };
+        renderer.set_probe(probe, bands);
+        renderer
+    }
+
+    /// Like [`Renderer::continuing`], with the limit [`auto_iterations`] chooses in place of
+    /// the one in `opts`.
+    pub fn choosing_iterations(
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: Option<ColorBands>,
+    ) -> Self {
+        let with_limit = |max_iterations| RenderOptions {
+            max_iterations,
+            ..*opts
+        };
+        let first = with_limit(RenderOptions::default().max_iterations);
+        let mut renderer = Self::continuing(view, &first, previous, bands);
+        while let Some(limit) = renderer.higher_limit() {
+            renderer = Self::continuing(view, &with_limit(limit), Some(&renderer), bands);
+        }
+        renderer
+    }
+
+    /// Renders with exactly `bands`, as chosen by another renderer of the same view.
+    pub fn with_bands(
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: ColorBands,
+    ) -> Self {
+        let mut renderer = Self::unprobed(view, opts, previous);
+        renderer.set_bands(bands);
+        renderer
+    }
+
+    /// Hands the points of another renderer's reference orbit to later renderers of the view,
+    /// through their `previous`.
+    pub fn with_orbit_points(
+        view: &Viewport,
+        opts: &RenderOptions,
+        points: Vec<(f64, f64)>,
+    ) -> Self {
+        let aspect = orbit_aspect(opts);
+        let orbit = ReferenceOrbit::from_points(view, opts.max_iterations, aspect, points);
+        Self {
             view: view.clone(),
             opts: *opts,
             frame: Frame::new(view, opts),
-            orbit,
-            undecided: 0,
-        };
-        let same_probe = previous.filter(|p| {
-            p.view == *view
-                && p.opts.max_iterations == opts.max_iterations
-                && p.probe_rows() == renderer.probe_rows()
-        });
-        match same_probe {
-            Some(p) => {
-                (renderer.frame.band_scale, renderer.frame.band_phase) =
-                    (p.frame.band_scale, p.frame.band_phase);
-                renderer.undecided = p.undecided;
-            }
-            None => {
-                let outcomes = renderer.probe();
-                let mut smooth: Vec<f64> = outcomes
-                    .iter()
-                    .filter_map(|outcome| match outcome {
-                        Outcome::Escaped(escape) => Some(escape.smooth_iterations()),
-                        _ => None,
-                    })
-                    .collect();
-                (renderer.frame.band_scale, renderer.frame.band_phase) = match bands {
-                    Some(bands) => {
-                        let bands = continue_bands(bands, &mut smooth);
-                        (bands.scale, bands.phase)
-                    }
-                    None => color_bands(renderer.frame.band_scale, &mut smooth),
-                };
-                renderer.undecided = outcomes
-                    .iter()
-                    .filter(|outcome| matches!(outcome, Outcome::Undecided))
-                    .count();
-            }
+            orbit: Some(Arc::new(orbit)),
+            probe: None,
         }
-        renderer
+    }
+
+    /// Takes over what it can from `previous`, including the outcome of probing the same view.
+    fn unprobed(view: &Viewport, opts: &RenderOptions, previous: Option<&Renderer>) -> Self {
+        let rows = |opts: &RenderOptions| probe_rows(opts.width, opts.height);
+        Self {
+            view: view.clone(),
+            opts: *opts,
+            frame: Frame::new(view, opts),
+            orbit: (view.zoom >= PERTURBATION_ZOOM).then(|| reference_orbit(view, opts, previous)),
+            probe: previous
+                .filter(|p| {
+                    p.view == *view
+                        && p.opts.max_iterations == opts.max_iterations
+                        && rows(&p.opts) == rows(opts)
+                })
+                .and_then(|p| p.probe),
+        }
+    }
+
+    pub(crate) fn set_probe(&mut self, probe: Probe, bands: Option<ColorBands>) {
+        self.set_bands(probe.color_bands(zoom_band_scale(self.view.zoom), bands));
+        self.probe = Some(probe);
+    }
+
+    fn set_bands(&mut self, bands: ColorBands) {
+        self.frame.bands = bands;
+    }
+
+    /// The next limit to try when choosing one, unless the probe settled for this one.
+    pub(crate) fn higher_limit(&self) -> Option<usize> {
+        let limit = self.opts.max_iterations * 4;
+        let undecided = self.probe.is_some_and(|probe| probe.undecided);
+        (undecided && limit <= MAX_AUTO_ITERATIONS).then_some(limit)
     }
 
     fn probe_rows(&self) -> usize {
         probe_rows(self.opts.width, self.opts.height)
     }
 
-    fn probe(&self) -> Vec<Outcome> {
+    fn probe_outcomes(&self) -> Vec<Outcome> {
         let (width, height) = (self.opts.width as f64, self.opts.height as f64);
         let rows = self.probe_rows();
         let max_iterations = self.opts.max_iterations;
@@ -282,10 +396,7 @@ impl Renderer {
     }
 
     pub fn color_bands(&self) -> ColorBands {
-        ColorBands {
-            scale: self.frame.band_scale,
-            phase: self.frame.band_phase,
-        }
+        self.frame.bands
     }
 
     pub fn reference_orbit(&self) -> Option<&Arc<ReferenceOrbit>> {
@@ -400,18 +511,53 @@ impl Renderer {
 
 #[cfg(feature = "gpu")]
 impl Renderer {
-    /// A renderer without color bands or a reference orbit, for probing on the GPU. Its
-    /// pixels are the probe's points: one at the center of each cell of the grid.
-    pub(crate) fn unprobed(view: &Viewport, opts: &RenderOptions) -> Self {
-        let mut frame = Frame::new(view, opts);
+    /// Like [`Renderer::with_bands`], with a reference orbit at any zoom, as the GPU needs, so
+    /// renders of one view can share it.
+    pub fn for_gpu(
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+        bands: ColorBands,
+    ) -> Self {
+        let mut renderer = Self::unprobed_for_gpu(view, opts, previous);
+        renderer.set_bands(bands);
+        renderer
+    }
+
+    pub(crate) fn unprobed_for_gpu(
+        view: &Viewport,
+        opts: &RenderOptions,
+        previous: Option<&Renderer>,
+    ) -> Self {
+        let mut renderer = Self::unprobed(view, opts, previous);
+        renderer
+            .orbit
+            .get_or_insert_with(|| reference_orbit(view, opts, previous));
+        renderer
+    }
+
+    pub(crate) fn probe(&self) -> Option<Probe> {
+        self.probe
+    }
+
+    /// A renderer whose pixels are the probe's points: one at the center of each cell of the
+    /// grid.
+    pub(crate) fn of_probe(&self) -> Self {
+        let opts = RenderOptions {
+            width: PROBE_COLUMNS as u32,
+            height: self.probe_rows() as u32,
+            shading: Shading::Flat,
+            ..self.opts
+        };
+        let mut frame = Frame::new(&self.view, &opts);
         frame.left -= 0.5;
         frame.top -= 0.5;
         Self {
-            view: view.clone(),
-            opts: *opts,
+            view: self.view.clone(),
+            opts,
             frame,
-            orbit: None,
-            undecided: 0,
+            orbit: self.orbit.clone(),
+            probe: None,
         }
     }
 
@@ -433,14 +579,17 @@ impl Renderer {
     }
 }
 
+fn zoom_band_scale(zoom: f64) -> f64 {
+    (zoom + 1.0).log2()
+}
+
 struct Frame {
     left: f64,
     top: f64,
     center_x: f64,
     center_y: f64,
     pixel_size: f64,
-    band_scale: f64,
-    band_phase: f64,
+    bands: ColorBands,
     light: (f64, f64),
     palette: Palette,
 }
@@ -454,8 +603,10 @@ impl Frame {
             center_x: view.center_x.to_f64(),
             center_y: view.center_y.to_f64(),
             pixel_size: BASE_VIEW_WIDTH / view.zoom / opts.width as f64,
-            band_scale: (view.zoom + 1.0).log2(),
-            band_phase: 0.0,
+            bands: ColorBands {
+                scale: zoom_band_scale(view.zoom),
+                phase: 0.0,
+            },
             light: (angle.cos(), angle.sin()),
             palette: opts.palette,
         }
@@ -504,7 +655,7 @@ impl Frame {
     }
 
     fn smooth_position(&self, smooth_iterations: f64) -> f64 {
-        smooth_iterations / self.band_scale + self.band_phase
+        smooth_iterations / self.bands.scale + self.bands.phase
     }
 }
 
@@ -901,21 +1052,26 @@ mod tests {
             .collect()
     }
 
+    fn fresh_bands(zoom_width: f64, smooth: &mut [f64]) -> (f64, f64) {
+        let bands = color_bands(zoom_width, Spread::of(smooth));
+        (bands.scale, bands.phase)
+    }
+
     #[test]
     fn color_bands_keep_zoom_width_within_range() {
-        let (width, phase) = color_bands(20.0, &mut spread_iterations(300.0, 1000.0));
+        let (width, phase) = fresh_bands(20.0, &mut spread_iterations(300.0, 1000.0));
         assert_eq!((width, phase), (20.0, 0.0));
     }
 
     #[test]
     fn color_bands_widen_and_narrow_to_the_view() {
         let mut few = spread_iterations(100.0, 110.0);
-        let (width, phase) = color_bands(1e6, &mut few);
+        let (width, phase) = fresh_bands(1e6, &mut few);
         assert!((width - 8.0 / MIN_BANDS).abs() < 1e-9);
         assert!((101.0 / width + phase - ANCHOR_POSITION).abs() < 1e-3);
 
         let mut many = spread_iterations(15000.0, 30000.0);
-        let (width, _) = color_bands(55.0, &mut many);
+        let (width, _) = fresh_bands(55.0, &mut many);
         assert!((width - 12000.0 / MAX_BANDS).abs() < 1e-6);
     }
 
@@ -924,7 +1080,7 @@ mod tests {
         let mut iterations = spread_iterations(100.0, 110.0);
         let limit = 8.0 / MIN_BANDS;
         let position = |zoom_width: f64, iterations: &mut [f64]| {
-            let (width, phase) = color_bands(zoom_width, iterations);
+            let (width, phase) = fresh_bands(zoom_width, iterations);
             105.0 / width + phase
         };
         let below = position(limit * (1.0 - 1e-9), &mut iterations);
@@ -934,8 +1090,8 @@ mod tests {
 
     #[test]
     fn color_bands_ignore_views_with_few_escapes() {
-        assert_eq!(color_bands(133.0, &mut [100.0; 10]), (133.0, 0.0));
-        assert_eq!(color_bands(133.0, &mut [100.0; 100]), (133.0, 0.0));
+        assert_eq!(fresh_bands(133.0, &mut [100.0; 10]), (133.0, 0.0));
+        assert_eq!(fresh_bands(133.0, &mut [100.0; 100]), (133.0, 0.0));
     }
 
     #[test]
@@ -944,9 +1100,12 @@ mod tests {
             scale: 20.0,
             phase: 3.7,
         };
-        let bands = continue_bands(previous, &mut spread_iterations(300.0, 1000.0));
+        let bands = continue_bands(previous, Spread::of(&mut spread_iterations(300.0, 1000.0)));
         assert_eq!(bands, previous);
-        assert_eq!(continue_bands(previous, &mut [100.0; 10]), previous);
+        assert_eq!(
+            continue_bands(previous, Spread::of(&mut [100.0; 10])),
+            previous
+        );
     }
 
     #[test]
@@ -956,7 +1115,7 @@ mod tests {
             phase: 1.25,
         };
         let mut iterations = spread_iterations(15000.0, 30000.0);
-        let bands = continue_bands(previous, &mut iterations);
+        let bands = continue_bands(previous, Spread::of(&mut iterations));
         assert!((bands.scale - 12000.0 / MIN_BANDS).abs() < 1e-6);
         let median = 22500.0;
         let position = |b: ColorBands| median / b.scale + b.phase;
@@ -1008,9 +1167,80 @@ mod tests {
             first.reference_orbit().unwrap(),
             second.reference_orbit().unwrap()
         ));
-        assert_eq!(first.frame.band_scale, second.frame.band_scale);
-        assert_eq!(first.frame.band_phase, second.frame.band_phase);
-        assert_ne!(first.frame.band_scale, (view.zoom + 1.0).log2());
+        assert_eq!(first.color_bands(), second.color_bands());
+        assert_ne!(first.color_bands().scale, zoom_band_scale(view.zoom));
+    }
+
+    #[test]
+    fn choosing_iterations_sets_up_the_same_render() {
+        let deep = Viewport {
+            center_x: "-1.24949889563508492587065068503213228909045011806661"
+                .parse()
+                .unwrap(),
+            center_y: "0.03033300303590165779311010118330780526875599532123"
+                .parse()
+                .unwrap(),
+            zoom: 4.7374e16,
+        };
+        let shallow = crate::preset("mini-mandelbrot").unwrap();
+        for view in [shallow, deep] {
+            let opts = RenderOptions {
+                width: 32,
+                height: 20,
+                ..RenderOptions::default()
+            };
+            let chosen = Renderer::choosing_iterations(&view, &opts, None, None);
+            assert!(chosen.max_iterations() > opts.max_iterations);
+            let direct = Renderer::new(
+                &view,
+                &RenderOptions {
+                    max_iterations: chosen.max_iterations(),
+                    ..opts
+                },
+            );
+            assert_eq!(chosen.color_bands(), direct.color_bands());
+            assert_eq!(chosen.render(), direct.render(), "zoom {:e}", view.zoom);
+        }
+    }
+
+    #[test]
+    fn rendering_with_the_bands_of_a_view_matches_choosing_them() {
+        let view = Viewport::from_f64(-0.7453, 0.1127, 150.0);
+        let opts = RenderOptions {
+            width: 64,
+            height: 48,
+            ..RenderOptions::default()
+        };
+        let previous = ColorBands {
+            scale: 1e4,
+            phase: 1.25,
+        };
+        let chosen = Renderer::continuing(&view, &opts, None, Some(previous));
+        assert_ne!(chosen.color_bands(), previous);
+        let given = Renderer::with_bands(&view, &opts, None, chosen.color_bands());
+        assert_eq!(given.render(), chosen.render());
+    }
+
+    #[test]
+    fn rendering_with_the_orbit_points_of_a_view_matches_computing_them() {
+        let view = Viewport {
+            zoom: 1e12,
+            ..crate::preset("spirals").unwrap()
+        };
+        let full = RenderOptions {
+            width: 64,
+            height: 48,
+            ..RenderOptions::default()
+        };
+        let original = Renderer::new(&view, &full);
+        let points = original.reference_orbit().unwrap().points().to_vec();
+        let handed = Renderer::with_orbit_points(&view, &full, points);
+        let renderer = Renderer::with_bands(&view, &full, Some(&handed), original.color_bands());
+        assert!(Arc::ptr_eq(
+            renderer.reference_orbit().unwrap(),
+            handed.reference_orbit().unwrap()
+        ));
+        assert_eq!(renderer.render(), original.render());
     }
 
     #[test]
