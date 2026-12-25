@@ -792,7 +792,7 @@ fn painted_bands_match_the_ones_read_back() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let painter = paint::Painter::new(&gpu.device, format);
     let mut painted = Vec::new();
-    let paint = async |buffers: &Buffers, params: &Params| {
+    let paint = async |buffers: &Buffers, params: &Params, _: Readback| {
         let size = wgpu::Extent3d {
             width: params.width,
             height: params.rows,
@@ -825,7 +825,7 @@ fn painted_bands_match_the_ones_read_back() {
         );
         gpu.queue.submit([encoder.finish()]);
         let bytes = (params.width * params.rows * 4) as u64;
-        gpu.read(&buffers.targets.readback, bytes, |rows| {
+        gpu.read(Readback::new(&buffers.targets.readback, bytes), |rows| {
             painted.extend_from_slice(rows)
         })
         .await
