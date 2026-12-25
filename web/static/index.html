@@ -27,6 +27,7 @@
     <link rel="modulepreload" href="motion.js">
     <link rel="modulepreload" href="painter.js">
     <link rel="modulepreload" href="panel.js">
+    <link rel="modulepreload" href="places.js">
     <link rel="modulepreload" href="renderer.js">
     <link rel="modulepreload" href="screen.js">
     <link rel="modulepreload" href="url.js">
@@ -60,6 +61,19 @@
             <p id="readout"><span id="zoom"></span><span id="status"></span></p>
             <p id="zoom-limit" hidden>This is the deepest supported zoom.</p>
             <p class="hint" id="deep-hint" hidden>Deep views need more iterations: raise the limit if the image is mostly white.</p>
+
+            <details id="places">
+                <summary>Saved places</summary>
+                <div class="section">
+                    <div class="row even">
+                        <button id="save-place" type="button" title="Keep this view and its colors in this browser">Save this place</button>
+                        <button id="copy-link" type="button" title="Copy a link to this view in these colors">Copy link</button>
+                    </div>
+                    <p class="hint" id="places-empty">Places you save stay in this browser. Links work anywhere.</p>
+                    <p class="hint" id="places-full" hidden>This browser has no room for that. Remove a place first.</p>
+                    <ul id="places-list"></ul>
+                </div>
+            </details>
 
             <details id="colors">
                 <summary>Colors</summary>

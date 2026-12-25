@@ -218,6 +218,35 @@ for (const gpu of [false, true]) {
             assert.notDeepEqual(await pixels(page), start);
         });
 
+        test('saves, names, opens and removes places', async () => {
+            const page = await viewer.open('#p=spirals&c=ocean');
+            await page.setViewportSize({ width: 320, height: 480 });
+            await page.waitForTimeout(300);
+            await finished(page);
+            const saved = await pixels(page);
+            await page.click('#toggle-panel');
+            await page.click('#places summary');
+            await page.click('#save-place');
+            await page.fill('#places-list input', 'Blue <b>spirals</b>');
+            await page.keyboard.press('Tab');
+            await page.selectOption('#preset', 'tendrils');
+            await page.reload();
+            await finished(page);
+            await page.click('#toggle-panel');
+            assert.equal(await page.inputValue('#places-list input'), 'Blue <b>spirals</b>');
+            const url = page.url();
+            await page.click('#places-list .place');
+            await finished(page);
+            assert.deepEqual(await pixels(page), saved);
+            assert.equal(await page.inputValue('#palette'), 'ocean');
+            await page.goBack();
+            assert.equal(page.url(), url);
+            await page.click('#places-list [title^=Remove]');
+            assert.equal(await page.locator('#places-list li').count(), 0);
+            assert.ok(await page.isVisible('#places-empty'));
+            assert.deepEqual(page.errors, []);
+        });
+
         test('flies to a minibrot, and back', async () => {
             const page = await viewer.open('#p=elephant-valley');
             const zoom = () => Number(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'));

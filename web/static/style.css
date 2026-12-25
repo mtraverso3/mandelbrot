@@ -200,6 +200,41 @@ details[open] summary {
     gap: 10px;
 }
 
+#places-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#places-list li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+}
+
+#places-list .place {
+    padding: 0;
+    overflow: hidden;
+    line-height: 0;
+}
+
+#places-list img {
+    width: 64px;
+    height: 40px;
+}
+
+#places-list input {
+    min-width: 0;
+}
+
+#places-list input:not(:hover, :focus) {
+    border-color: transparent;
+    background: none;
+}
+
 input[type="range"] {
     width: 100%;
     margin: 0;
