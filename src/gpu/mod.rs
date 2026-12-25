@@ -12,6 +12,7 @@ use crate::render::{
 };
 use crate::{Formula, PackedEscape, ReferenceOrbit, Zoom};
 use buffers::{Buffers, MAX_PASSES, Needs, Params, SLICE_STRIDE, Sample, Slice};
+use futures_channel::oneshot::{self, Receiver};
 #[cfg(target_arch = "wasm32")]
 pub use paint::GpuCanvas;
 use std::fmt;
@@ -75,6 +76,9 @@ const SLICE_BINDING: usize = 3;
 /// A multiple of the workgroup size.
 const POINT_ROW: usize = 1024;
 const RGBA_SIZE: usize = 4;
+/// Bytes of output that are read back along with the count of unfinished pixels, which saves a
+/// wait. More would cost too much for submissions that turn out not to finish the band.
+const EAGER_READBACK: u64 = 1 << 20;
 
 #[derive(Debug)]
 pub enum GpuError {
@@ -176,6 +180,38 @@ impl Output {
             #[cfg(any(test, target_arch = "wasm32"))]
             Self::Drawn => 0,
             _ => self.colored_size(),
+        }
+    }
+}
+
+/// The start of a buffer to read back from the GPU.
+struct Readback<'a> {
+    slice: wgpu::BufferSlice<'a>,
+    /// Told once it arrived, if it has been asked for
+    arrived: Option<Receiver<Result<(), wgpu::BufferAsyncError>>>,
+}
+
+impl<'a> Readback<'a> {
+    fn new(buffer: &'a wgpu::Buffer, size: u64) -> Self {
+        Self {
+            slice: buffer.slice(..size),
+            arrived: None,
+        }
+    }
+
+    /// Asks for the data ahead of reading it.
+    fn start(&mut self) {
+        let (sender, receiver) = oneshot::channel();
+        self.slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.arrived = Some(receiver);
+    }
+
+    /// Leaves the buffer to the GPU again without reading it.
+    fn abandon(self) {
+        if self.arrived.is_some() {
+            self.slice.buffer().unmap();
         }
     }
 }
@@ -543,7 +579,7 @@ impl GpuRenderer {
             CHUNKING,
             Output::Drawn,
             &cancelled,
-            async |buffers, params| {
+            async |buffers, params, _| {
                 canvas.paint(self, buffers, (params.width, params.rows))?;
                 on_drawn(params.first_row);
                 Ok(())
@@ -587,7 +623,7 @@ impl GpuRenderer {
             band.resize(params.rows as usize * POINT_ROW, last);
             self.queue
                 .write_buffer(&buffers.targets.points, 0, bytemuck::cast_slice(&band));
-            let finished = self
+            let output = self
                 .band(
                     iterate,
                     &buffers,
@@ -597,11 +633,11 @@ impl GpuRenderer {
                     &cancelled,
                 )
                 .await?;
-            if !finished {
+            let Some(output) = output else {
                 break false;
-            }
-            self.read(&buffers.targets.readback, count as u64 * 4, |bytes| {
-                on_points(start, bytes)
+            };
+            self.read(output, |bytes| {
+                on_points(start, &bytes[..count * RGBA_SIZE])
             })
             .await?;
             start += count;
@@ -625,18 +661,15 @@ impl GpuRenderer {
             chunking,
             output,
             cancelled,
-            async |buffers, params| {
-                let size = (params.rows * params.width) as u64 * output.size() as u64;
-                self.read(&buffers.targets.readback, size, |bytes| {
-                    on_rows(params.first_row, bytes)
-                })
-                .await
+            async |_, params, output| {
+                self.read(output, |bytes| on_rows(params.first_row, bytes))
+                    .await
             },
         )
         .await
     }
 
-    /// Passes each band to `on_band` while its output is still in the buffers.
+    /// Passes each band to `on_band` while it is still in the buffers, along with its output.
     async fn run_bands(
         &self,
         renderer: &Renderer,
@@ -644,7 +677,7 @@ impl GpuRenderer {
         chunking: Chunking,
         output: Output,
         cancelled: &dyn Fn() -> bool,
-        mut on_band: impl AsyncFnMut(&Buffers, &Params) -> Result<(), GpuError>,
+        mut on_band: impl AsyncFnMut(&Buffers, &Params, Readback) -> Result<(), GpuError>,
     ) -> Result<bool, GpuError> {
         let opts = renderer.options();
         let (width, height) = (opts.width as usize, opts.height as usize);
@@ -660,13 +693,14 @@ impl GpuRenderer {
         for first_row in (0..height).step_by(band_rows) {
             params.first_row = first_row as u32;
             params.rows = band_rows.min(height - first_row) as u32;
-            finished = self
+            let rows = self
                 .band(iterate, &buffers, &params, chunking, output, cancelled)
                 .await?;
-            if !finished {
+            let Some(rows) = rows else {
+                finished = false;
                 break;
-            }
-            on_band(&buffers, &params).await?;
+            };
+            on_band(&buffers, &params, rows).await?;
         }
         self.keep(Some(buffers));
         Ok(finished)
@@ -711,52 +745,51 @@ impl GpuRenderer {
         Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
-    /// Runs a band until none of its pixels are left unfinished, returning false if `cancelled`
-    /// returned true first.
-    async fn band(
+    /// Runs a band until none of its pixels are left unfinished, returning its output, or `None`
+    /// if `cancelled` returned true first.
+    async fn band<'a>(
         &self,
         iterate: &wgpu::ComputePipeline,
-        buffers: &Buffers,
+        buffers: &'a Buffers,
         params: &Params,
         chunking: Chunking,
         output: Output,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<bool, GpuError> {
+    ) -> Result<Option<Readback<'a>>, GpuError> {
         self.queue
             .write_buffer(&buffers.targets.params, 0, bytemuck::bytes_of(params));
         let pixels = params.width * params.rows;
-        let mut unfinished = pixels;
+        let mut passes = chunking.first_passes().to_vec();
         let mut done = 0;
-        while unfinished > 0 {
+        loop {
             if cancelled() {
-                return Ok(false);
+                return Ok(None);
             }
-            let passes: &[u32] = if done == 0 {
-                &chunking.first_passes()
-            } else {
-                &chunking.later_passes(pixels, unfinished)
-            };
-            unfinished = self
-                .submit(iterate, buffers, params, done, passes, output)
+            let (unfinished, output) = self
+                .submit(iterate, buffers, params, done, &passes, output)
                 .await?;
+            if unfinished == 0 {
+                return Ok(Some(output));
+            }
+            output.abandon();
             done += passes.len();
+            passes = chunking.later_passes(pixels, unfinished).to_vec();
         }
-        Ok(true)
     }
 
     /// Runs passes of up to so many `steps` each on every unfinished pixel of the band, after
-    /// the `done` ones before, returning how many pixels are still unfinished. The output is
-    /// colored and copied out every time, so the last submission needs no further round trip to
-    /// the GPU.
-    async fn submit(
+    /// the `done` ones before, returning how many pixels are still unfinished, and the output.
+    /// That is colored and copied out every time, so the last submission needs no further round
+    /// trip to the GPU.
+    async fn submit<'a>(
         &self,
         iterate: &wgpu::ComputePipeline,
-        buffers: &Buffers,
+        buffers: &'a Buffers,
         params: &Params,
         done: usize,
         steps: &[u32],
         output: Output,
-    ) -> Result<u32, GpuError> {
+    ) -> Result<(u32, Readback<'a>), GpuError> {
         let targets = &buffers.targets;
         let mut slices: Vec<_> = steps
             .iter()
@@ -811,35 +844,36 @@ impl GpuRenderer {
             encoder.copy_buffer_to_buffer(source, 0, &targets.readback, 0, size);
         }
         self.queue.submit([encoder.finish()]);
-        self.read(&targets.unfinished_readback, 4, |bytes| {
-            bytemuck::pod_read_unaligned(bytes)
-        })
-        .await
+        let mut output = Readback::new(&targets.readback, size);
+        if (1..=EAGER_READBACK).contains(&size) {
+            output.start();
+        }
+        let unfinished = Readback::new(&targets.unfinished_readback, 4);
+        let unfinished = self.read(unfinished, bytemuck::pod_read_unaligned).await?;
+        Ok((unfinished, output))
     }
 
     async fn read<T>(
         &self,
-        buffer: &wgpu::Buffer,
-        size: u64,
+        mut readback: Readback<'_>,
         f: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, GpuError> {
-        let slice = buffer.slice(..size);
-        let (sender, receiver) = futures_channel::oneshot::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        // Natively the callback runs during the poll; on the web the browser runs it later
+        if readback.arrived.is_none() {
+            readback.start();
+        }
+        // Natively the callbacks run during the poll; on the web the browser runs them later
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(GpuError::Poll)?;
-        receiver
+        let arrived = readback.arrived.expect("started above");
+        arrived
             .await
             .expect("map callback always runs")
             .map_err(GpuError::Readback)?;
-        let view = slice.get_mapped_range().expect("mapped above");
+        let view = readback.slice.get_mapped_range().expect("mapped above");
         let value = f(&view);
         drop(view);
-        buffer.unmap();
+        readback.slice.buffer().unmap();
         Ok(value)
     }
 }
