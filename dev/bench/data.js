@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798195426423,
+  "lastUpdate": 1798195762923,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -5430,6 +5430,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.88",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 129.93 ms, max 136.25 ms, 8 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "6fe258c68d4fcf36e19b8a115a19e782984e5222",
+          "message": "Shrink what each worker holds for a deep view\n\nWorkers dropped the last reference orbit only after building the next, and\ncopied its points twice on the way. The wasm heap never shrinks, so they\nkept twice the memory they need. The table of skips also held blocks of a\nsingle iteration, which save nothing over iterating.\n\nComputing square roots without `hypot` also builds the table faster.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T02:47:04-08:00",
+          "tree_id": "c8f63709c5d5a452216663f4d44fee40d4a0bffe",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/6fe258c68d4fcf36e19b8a115a19e782984e5222"
+        },
+        "date": 1798195762333,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 47.81,
+            "range": "± 4.04",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 45.12 ms, max 62.66 ms, 21 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 27.89,
+            "range": "± 0.57",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 27.32 ms, max 29.59 ms, 36 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 665.72,
+            "range": "± 24.92",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 645.82 ms, max 716.14 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 411.91,
+            "range": "± 1.48",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 411.33 ms, max 414.96 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 614.78,
+            "range": "± 3.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 611.15 ms, max 618.99 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 428.24,
+            "range": "± 5.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 419.78 ms, max 436.44 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 114.64,
+            "range": "± 1.13",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 113.69 ms, max 117.49 ms, 9 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 577.47,
+            "range": "± 9.99",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 567.34 ms, max 591.70 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 364.75,
+            "range": "± 0.46",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 363.96 ms, max 365.05 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 91.03,
+            "range": "± 1.3",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 88.69 ms, max 93.28 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 42.76,
+            "range": "± 0.91",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 41.86 ms, max 45.53 ms, 24 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 71.82,
+            "range": "± 1.28",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 71.11 ms, max 75.99 ms, 14 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 9.6,
+            "range": "± 0.25",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 9.18 ms, max 10.23 ms, 50 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 74.72,
+            "range": "± 1.48",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 71.93 ms, max 77.60 ms, 14 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
