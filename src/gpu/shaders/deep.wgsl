@@ -62,16 +62,32 @@ fn fx_smaller(a: Fx, b_size: f32, b_exponent: i32) -> bool {
     return ldexp(a_size, shift) < b_size;
 }
 
-fn deep_skip(skip: Step, delta: Fx, dc: Fx) -> Fx {
-    return fx_add(fx_apply(skip.a_mantissa, skip.a_exponent, delta), fx_apply(skip.b_mantissa, skip.b_exponent, dc));
+fn deep_point(m: u32) -> Fx {
+    let mantissa = bitcast<vec2<f32>>(orbit[params.orbit_length + m]);
+    return Fx(mantissa, bitcast<i32>(orbit[2u * params.orbit_length + (m >> 1u)][m & 1u]));
+}
+
+struct DeepMaps {
+    mantissas: Maps,
+    a_exponent: i32,
+    b_exponent: i32,
+}
+
+fn deep_maps(step: u32) -> DeepMaps {
+    let exponents = bitcast<vec2<i32>>(bla[params.skip_exponents + step].xy);
+    return DeepMaps(maps_at(params.skip_mantissas, step), exponents.x, exponents.y);
+}
+
+fn deep_skip(skip: DeepMaps, delta: Fx, dc: Fx) -> Fx {
+    return fx_add(fx_apply(skip.mantissas.a, skip.a_exponent, delta), fx_apply(skip.mantissas.b, skip.b_exponent, dc));
 }
 
 /// One step on from an offset to the orbit's point `m`.
 fn deep_next(m: u32, offset: Fx, dc: Fx) -> Fx {
-    let reference = orbit[m];
+    let reference = deep_point(m);
     let twice = Fx(2.0 * mul(reference.mantissa, offset.mantissa), reference.exponent + offset.exponent);
     let square = Fx(mul(offset.mantissa, offset.mantissa), 2 * offset.exponent);
-    return fx_add(fx_folded(Fx(reference.mantissa, reference.exponent), fx_add(twice, square)), dc);
+    return fx_add(fx_folded(reference, fx_add(twice, square)), dc);
 }
 
 fn deep_offset(pixel: vec2<f32>) -> Fx {
@@ -103,26 +119,24 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
         level = deep_skip_level(state.m, delta, params.max_iterations - state.n);
     }
     if level >= 0 {
-        let range = params.skips[level];
-        let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
+        let skip = deep_maps(params.skips[level].x + ((state.m - 1u) >> u32(level)));
         next = deep_skip(skip, delta, dc);
-        if DETECT_INTERIOR && contract(&state, skip.a_mantissa, skip.a_exponent) {
+        if DETECT_INTERIOR && contract(&state, skip.mantissas.a, skip.a_exponent) {
             return finish_interior(state, index);
         }
         if TRACK_DERIVATIVE {
             // Aligned at the larger of the two, so neither overflows
             let exponent = skip.a_exponent + state.exponent;
             let aligned = max(exponent, skip.b_exponent);
-            state.derivative = scaled(after(skip.a_mantissa, state.derivative), exponent - aligned)
-                + scaled(skip.b_mantissa, skip.b_exponent - aligned);
+            state.derivative = scaled(after(skip.mantissas.a, state.derivative), exponent - aligned)
+                + scaled(skip.mantissas.b, skip.b_exponent - aligned);
             state.exponent = aligned;
             state = normalize_derivative(state);
         }
         state.m += 1u << u32(level);
         state.n += 1u << u32(level);
     } else {
-        let point = orbit[state.m];
-        let z = point.z + ldexp(delta.mantissa, vec2(delta.exponent));
+        let z = orbit_point(state.m) + ldexp(delta.mantissa, vec2(delta.exponent));
         let norm_sqr = dot(z, z);
         if norm_sqr > ESCAPE_RADIUS_SQR {
             samples[index] = Sample(state.n, norm_sqr, outward(z, state));
@@ -140,7 +154,7 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
         }
 
         var offset = delta;
-        let full = fx_normalize(fx_add(Fx(point.mantissa, point.exponent), delta));
+        let full = fx_normalize(fx_add(deep_point(state.m), delta));
         if state.m == params.last || fx_smaller(full, length(delta.mantissa), delta.exponent) {
             offset = full;
             state.m = 0u;
@@ -166,8 +180,8 @@ fn deep_skip_level(m: u32, delta: Fx, budget: u32) -> i32 {
         if j >= range.y || (1u << level) > budget {
             break;
         }
-        let step = bla[range.x + j];
-        if !fx_smaller(delta, step.radius_mantissa, step.radius_exponent) {
+        let radius = bla[params.skip_exponents + range.x + j].zw;
+        if !fx_smaller(delta, bitcast<f32>(radius.x), bitcast<i32>(radius.y)) {
             break;
         }
         found = i32(level);

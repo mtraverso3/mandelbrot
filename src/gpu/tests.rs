@@ -224,7 +224,7 @@ fn points_on_the_grid_match_the_render() {
 #[test]
 fn views_too_large_for_the_gpu_are_refused() {
     let gpu = gpu_renderer();
-    let points = gpu.device.limits().max_storage_buffer_binding_size / 24 + 1;
+    let points = gpu.device.limits().max_storage_buffer_binding_size / 8 + 1;
     if points > 20_000_000 {
         return;
     }

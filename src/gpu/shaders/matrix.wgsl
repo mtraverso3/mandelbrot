@@ -10,6 +10,12 @@ const ABS: u32 = 2u;
 
 const ONE: Linear = mat2x2(1.0, 0.0, 0.0, 1.0);
 
+fn maps_at(start: u32, step: u32) -> Maps {
+    let a = bitcast<vec4<f32>>(bla[start + 2u * step]);
+    let b = bitcast<vec4<f32>>(bla[start + 2u * step + 1u]);
+    return Maps(mat2x2(a.xy, a.zw), mat2x2(b.xy, b.zw));
+}
+
 fn apply(map: Linear, v: vec2<f32>) -> vec2<f32> {
     return map * v;
 }
