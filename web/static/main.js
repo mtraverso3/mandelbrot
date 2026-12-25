@@ -77,6 +77,7 @@ const autoZoom = createAutoZoom({
 const motion = createMotion({
     size: () => canvas,
     draw: (view) => screen.reproject(view, view),
+    covers: screen.covers,
     addFrame: screen.addFrame,
     renderKeyframe: renderer.renderKeyframe,
     lastRenderSeconds: renderer.lastRenderSeconds,

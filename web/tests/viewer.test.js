@@ -312,6 +312,54 @@ for (const gpu of [false, true]) {
             await assertDraws(page);
         });
 
+        test('leaves no blank edges when zooming out fast', async () => {
+            const page = await viewer.open('#p=spirals');
+            // Clears to a color no palette has, and counts how often any of it is left on screen
+            await page.evaluate(() => {
+                const canvas = document.querySelector('#view');
+                const { fillRect } = CanvasRenderingContext2D.prototype;
+                CanvasRenderingContext2D.prototype.fillRect = function (...rect) {
+                    if (this.canvas === canvas) this.fillStyle = '#ff00fe';
+                    fillRect.apply(this, rect);
+                };
+                window.blank = 0;
+                window.drawn = 0;
+                const check = () => {
+                    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+                    const isBlank = (i) => data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 254;
+                    window.drawn++;
+                    window.blank += Array.from({ length: data.length / 4 }, (_, i) => 4 * i).some(isBlank);
+                    requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
+            });
+            const assertCovered = async () => {
+                await page.waitForTimeout(300);
+                await finished(page);
+                const { drawn, blank } = await page.evaluate(() => ({ drawn: window.drawn, blank: window.blank }));
+                assert.ok(drawn > 5, `only ${drawn} pictures`);
+                assert.equal(blank, 0, `${blank} of ${drawn} pictures with blank edges`);
+            };
+            const zoom = await page.textContent('#zoom');
+            await page.mouse.move(80, 60);
+            for (let i = 0; i < 15; i++) await page.mouse.wheel(0, 200);
+            await assertCovered();
+            const wheeled = await page.textContent('#zoom');
+            assert.notEqual(wheeled, zoom);
+
+            const touches = await page.context().newCDPSession(page);
+            const touch = (type, spread) => touches.send('Input.dispatchTouchEvent', {
+                type,
+                touchPoints: spread ? [{ x: 120 - spread, y: 80, id: 0 }, { x: 120 + spread, y: 80, id: 1 }] : [],
+            });
+            await touch('touchStart', 100);
+            for (let spread = 80; spread >= 20; spread -= 20) await touch('touchMove', spread);
+            await touch('touchEnd');
+            await assertCovered();
+            assert.notEqual(await page.textContent('#zoom'), wheeled);
+            assert.deepEqual(page.errors, []);
+        });
+
         test('zooms and pans', async () => {
             const page = await viewer.open('#p=seahorse-spiral');
             const start = await pixels(page);

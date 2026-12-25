@@ -1,6 +1,9 @@
 import { sameBands } from './bands.js';
 import { depthOf, rectIn } from './view.js';
 
+// In pixels of a frame
+const COVER_TOLERANCE = 0.01;
+
 /**
  * Draws on the visible `canvas`, and keeps finished frames to stretch over new views until
  * theirs is ready. A frame is `{ canvas, view, bands }`, with the color bands it was drawn in.
@@ -61,13 +64,13 @@ export function createScreen(canvas) {
         for (const frame of [...frames].sort(order)) drawFrom(frame, to);
     }
 
-    // Whether a frame covers `view`, magnified at most `most` times
-    function covers(view, most) {
+    // Whether a frame covers `view`, but for rounding, magnified at most `most` times
+    function covers(view, most = Infinity) {
         return frames.some((frame) => {
             const rect = rectIn(frame, view, canvas);
-            return rect.x >= 0 && rect.y >= 0
-                && rect.x + rect.width <= frame.canvas.width
-                && rect.y + rect.height <= frame.canvas.height
+            return rect.x >= -COVER_TOLERANCE && rect.y >= -COVER_TOLERANCE
+                && rect.x + rect.width <= frame.canvas.width + COVER_TOLERANCE
+                && rect.y + rect.height <= frame.canvas.height + COVER_TOLERANCE
                 && canvas.width / rect.width <= most;
         });
     }
