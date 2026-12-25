@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798195084157,
+  "lastUpdate": 1798195426423,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -5308,6 +5308,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.23",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 70.33 ms, max 75.53 ms, 14 samples; AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "654712bd7538014c523b2cedb9d8a877e1d18ec9",
+          "message": "Store zoom with its own exponent\n\nAn f64 ends at 1e308, and a view's width at 1e-308. Zooms and distances\nbetween coordinates now have a mantissa and an exponent of their own, so\nboth can go deeper later. The deepest zoom stays 1e250 for now, and\npictures and links stay the same.\n\nOn the page, zooms are decimal strings like coordinates, and distances\nare fractions of the view's width. Auto zoom counts in doublings.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T02:40:52-08:00",
+          "tree_id": "4f1807ac2edae4a8df1eecc1fc9ff35638af1ec0",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/654712bd7538014c523b2cedb9d8a877e1d18ec9"
+        },
+        "date": 1798195425730,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 68.37,
+            "range": "± 8.79",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 67.35 ms, max 100.45 ms, 14 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 38.93,
+            "range": "± 0.66",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 38.59 ms, max 41.32 ms, 26 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 896.64,
+            "range": "± 22.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 892.82 ms, max 941.52 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 554.68,
+            "range": "± 2.21",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 553.34 ms, max 558.44 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 835.72,
+            "range": "± 12.21",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 833.44 ms, max 865.59 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 586.55,
+            "range": "± 9.71",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 568.46 ms, max 592.32 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 166.13,
+            "range": "± 2.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 164.53 ms, max 171.56 ms, 6 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 854.76,
+            "range": "± 8.62",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 841.03 ms, max 861.80 ms, 3 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 617.68,
+            "range": "± 4.51",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 616.76 ms, max 626.75 ms, 3 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 140.8,
+            "range": "± 1.11",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 139.22 ms, max 142.11 ms, 8 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 63.54,
+            "range": "± 0.8",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 63.32 ms, max 66.32 ms, 16 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 100.38,
+            "range": "± 0.84",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 99.44 ms, max 102.44 ms, 10 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 12.54,
+            "range": "± 0.56",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 12.25 ms, max 15.93 ms, 50 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 130.79,
+            "range": "± 1.88",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 129.93 ms, max 136.25 ms, 8 samples; INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
