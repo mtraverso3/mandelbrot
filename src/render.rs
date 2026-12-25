@@ -806,13 +806,13 @@ pub(crate) struct Escape {
 }
 
 impl Escape {
-    fn smooth_iterations(&self) -> f64 {
+    pub(crate) fn smooth_iterations(&self) -> f64 {
         let log_modulus = self.norm_sqr.ln() * 0.5;
         let nu = (log_modulus / std::f64::consts::LN_2).log2();
         self.iterations as f64 + 1.0 - nu
     }
 
-    fn normal(&self) -> (f64, f64) {
+    pub(crate) fn normal(&self) -> (f64, f64) {
         let (zr, zi) = self.z;
         let (dr, di) = rescale(self.derivative);
         let der_norm_sqr = dr * dr + di * di;
@@ -823,7 +823,7 @@ impl Escape {
     }
 
     /// The estimated distance to the set.
-    fn distance(&self) -> f64 {
+    pub(crate) fn distance(&self) -> f64 {
         let modulus = self.norm_sqr.sqrt();
         modulus * modulus.ln() / self.derivative.0.hypot(self.derivative.1)
     }

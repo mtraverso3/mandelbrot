@@ -416,6 +416,15 @@ pub fn zoom_at(
     Ok(parts)
 }
 
+/// The Julia set of a point as RGBA, `size` pixels a side, which has to be even.
+#[wasm_bindgen(js_name = renderJulia)]
+pub fn render_julia(x: f64, y: f64, size: u32, coloring: Coloring) -> Vec<u8> {
+    // Enough for a small picture, few enough to follow the pointer
+    const MAX_ITERATIONS: u32 = 300;
+    let opts = options(size, size, MAX_ITERATIONS, coloring.0);
+    mandelbrot::render_julia(x, y, size, &opts)
+}
+
 /// The view of the nearest minibrot, `[center_x, center_y, zoom]`, for a view of `height / width`
 /// = `aspect`.
 #[wasm_bindgen(js_name = findMinibrot)]

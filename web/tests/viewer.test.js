@@ -247,6 +247,31 @@ for (const gpu of [false, true]) {
             assert.deepEqual(page.errors, []);
         });
 
+        test('previews the Julia set under the pointer', async () => {
+            const page = await viewer.open('#s=flat&i=ff0000');
+            const preview = () => page.evaluate(() => {
+                const corner = document.querySelector('#julia canvas');
+                const { width, height } = corner;
+                const { data } = corner.getContext('2d').getImageData(0, 0, width, height);
+                let red = 0;
+                for (let i = 0; i < data.length; i += 4) red += data[i] === 255 && !data[i + 1] && !data[i + 2];
+                return { width, share: red / (width * height) };
+            });
+            const settled = async (x, y) => {
+                await page.mouse.move(x, y);
+                await page.waitForTimeout(500);
+                return preview();
+            };
+            await page.keyboard.press('j');
+            // 0 lies a quarter of the width right of the center, and its Julia set is a disc
+            const disc = await settled(180, 80);
+            assert.ok(Math.abs(disc.share - Math.PI / 3.6 ** 2) < 0.02, `${disc.share} inside`);
+            assert.equal((await settled(230, 10)).share, 0);
+            await page.keyboard.press('j');
+            assert.ok(await page.isHidden('#julia'));
+            assert.deepEqual(page.errors, []);
+        });
+
         test('flies to a minibrot, and back', async () => {
             const page = await viewer.open('#p=elephant-valley');
             const zoom = () => Number(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'));

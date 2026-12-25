@@ -24,6 +24,7 @@
     <link rel="modulepreload" href="finder.js">
     <link rel="modulepreload" href="gradient.js">
     <link rel="modulepreload" href="input.js">
+    <link rel="modulepreload" href="julia.js">
     <link rel="modulepreload" href="motion.js">
     <link rel="modulepreload" href="painter.js">
     <link rel="modulepreload" href="panel.js">
@@ -53,7 +54,10 @@
                     <option value="1.4">Fast</option>
                 </select>
             </div>
-            <button id="find-minibrot" type="button" title="Fly to the nearest small copy of the whole set (M)">Find a minibrot</button>
+            <div class="row even">
+                <button id="find-minibrot" type="button" title="Fly to the nearest small copy of the whole set (M)">Find a minibrot</button>
+                <button id="toggle-julia" type="button" aria-pressed="false" title="Show the Julia set of the point under the pointer (J)">Julia preview</button>
+            </div>
             <div class="row even">
                 <button id="zoom-out" type="button" title="Zoom out 2× (−)">Zoom out</button>
                 <button id="reset" type="button" title="Back to the location (R)">Reset</button>
@@ -184,11 +188,16 @@
 
             <details id="help">
                 <summary>Controls</summary>
-                <p class="hint mouse">Click to zoom in, Shift+click or right-click to zoom out · Drag to pan, Shift+drag a box to zoom into it · Scroll to zoom · Arrows pan, + / − zoom, R resets, M finds a minibrot, Space toggles auto zoom · While auto zooming, click to steer</p>
+                <p class="hint mouse">Click to zoom in, Shift+click or right-click to zoom out · Drag to pan, Shift+drag a box to zoom into it · Scroll to zoom · Arrows pan, + / − zoom, R resets, M finds a minibrot, J shows Julia sets, Space toggles auto zoom · While auto zooming, click to steer</p>
                 <p class="hint touch">Tap to zoom in · Drag to pan · Pinch to zoom · While auto zooming, tap to steer</p>
             </details>
         </div>
     </aside>
+
+    <figure id="julia" hidden>
+        <canvas aria-label="Julia set of the point under the pointer"></canvas>
+        <figcaption>Julia set here</figcaption>
+    </figure>
 
     <div class="links">
         <a href="https://github.com/mtraverso3/mandelbrot" target="_blank" rel="noopener">Source Code</a>
