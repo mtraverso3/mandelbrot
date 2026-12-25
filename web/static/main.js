@@ -13,7 +13,7 @@ import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
 import * as url from './url.js';
 import { makeVideo } from './video.js';
-import { formatZoom, leadsTo, presetFor, rectIn, zoomAt } from './view.js';
+import { formatZoom, hasMinibrots, leadsTo, presetFor, rectIn, zoomAt } from './view.js';
 import { compileWasm } from './wasm.js';
 
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
@@ -243,7 +243,7 @@ function fail(message, error) {
 let searching = false;
 
 async function findMinibrot() {
-    if (searching) return;
+    if (searching || !hasMinibrots(state.view)) return;
     if (autoZoom.active) toggleAutoZoom();
     searching = true;
     panel.showSearch('running');
@@ -273,7 +273,7 @@ async function toggleVideo() {
     const { signal } = videoAbort;
     const showProgress = (share) => panel.showVideoProgress(share, state.view);
     showProgress(0);
-    const name = `mandelbrot_zoom_${formatZoom(state.view.zoom)}.mp4`;
+    const name = `${state.view.fractal}_zoom_${formatZoom(state.view.zoom)}.mp4`;
     try {
         const video = await makeVideo(state, { ...panel.videoChoice(), onProgress: showProgress, signal });
         save(video, name);

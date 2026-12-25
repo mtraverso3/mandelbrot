@@ -1,11 +1,13 @@
 import { canKeepBands } from './bands.js';
 import { toColoring } from './colors.js';
-import init, { GpuViewer } from './mandelbrot_web.js';
+import init, { GpuViewer, View } from './mandelbrot_web.js';
 
 // Renders in quick succession share buffers, which are too large to hold on to for longer
 const RELEASE_AFTER_MS = 2000;
 
 let viewer = null;
+
+const target = ({ fractal, x, y, zoom }) => new View(fractal, x, y, zoom);
 
 const ready = (async () => {
     await init();
@@ -56,7 +58,7 @@ async function canvasWorks() {
 // Draws a pass on the canvas and passes it on as bitmaps, resolving to whether it finished
 function draw({ generation, view, iterations, colors }, { pass, width, height }, bands) {
     return viewer.draw(
-        view.x, view.y, view.zoom,
+        target(view),
         width, height, iterations, toColoring(colors),
         bands[0], bands[1],
         (firstRow) => {
@@ -86,13 +88,13 @@ self.onmessage = async ({ data: job }) => {
     const { generation, view, iterations, colors, bands } = job;
     try {
         if (job.kind === 'iterations') {
-            const limit = await viewer.autoIterations(view.x, view.y, view.zoom, job.width, job.height);
+            const limit = await viewer.autoIterations(target(view), job.width, job.height);
             if (limit !== undefined) self.postMessage({ kind: 'iterations', generation, iterations: limit });
             return;
         }
         if (job.kind === 'refine') {
             await viewer.refine(
-                view.x, view.y, view.zoom,
+                target(view),
                 job.width, job.height, job.samples, iterations, toColoring(colors),
                 bands[0], bands[1],
                 job.pixels, job.round,
@@ -102,7 +104,7 @@ self.onmessage = async ({ data: job }) => {
         }
         const full = job.passes[job.passes.length - 1];
         const chosen = await viewer.chooseBands(
-            view.x, view.y, view.zoom,
+            target(view),
             full.width, full.height, iterations,
             bands?.[0] ?? NaN, bands?.[1] ?? NaN,
         );
@@ -122,7 +124,7 @@ self.onmessage = async ({ data: job }) => {
                 // Starting a pass would cancel a newer job
                 if (latest !== job) return;
                 const finished = await viewer.render(
-                    view.x, view.y, view.zoom,
+                    target(view),
                     width, height, iterations, toColoring(colors),
                     used[0], used[1],
                     [part.left, part.top, part.width, part.height],

@@ -39,7 +39,7 @@ pub fn downsample(img: &image::RgbImage) -> image::RgbImage {
     resize_lanczos3(img, img.width() / 2, img.height() / 2)
 }
 
-pub const PRESETS: [(&str, Formula, &str, &str, f64); 14] = [
+pub const PRESETS: [(&str, Formula, &str, &str, f64); 16] = [
     ("mandelbrot", Formula::Mandelbrot, "-0.75", "0", 1.0),
     (
         "mini-mandelbrot",
@@ -102,6 +102,20 @@ pub const PRESETS: [(&str, Formula, &str, &str, f64); 14] = [
     ("tricorn", Formula::Tricorn, "-0.25", "0", 0.65),
     ("celtic", Formula::Celtic, "-0.6", "0", 0.65),
     ("buffalo", Formula::Buffalo, "-0.4", "-0.3", 0.7),
+    (
+        "little-ship",
+        Formula::BurningShip,
+        "-1.755",
+        "-0.035",
+        20.0,
+    ),
+    (
+        "tall-masts",
+        Formula::BurningShip,
+        "-1.861",
+        "-0.0045",
+        200.0,
+    ),
 ];
 
 pub fn preset(name: &str) -> Option<Viewport> {

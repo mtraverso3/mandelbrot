@@ -1,5 +1,5 @@
 import { readColors, writeColors } from './colors.js';
-import { normalizeCoordinate, normalizeZoom, presetNames } from './mandelbrot_web.js';
+import { fractalNames, normalizeCoordinate, normalizeZoom, presetNames } from './mandelbrot_web.js';
 import { presetFor } from './view.js';
 
 export const MAX_ITERATIONS = 10000000;
@@ -13,8 +13,11 @@ export function readHash() {
         return value === null || value === '' ? NaN : Number(value);
     };
 
-    const preset = presetNames().includes(params.get('p')) ? params.get('p') : 'mandelbrot';
+    const fractal = fractalNames().includes(params.get('f')) ? params.get('f') : 'mandelbrot';
+    // The whole of each fractal is a preset by its name
+    const preset = presetNames().includes(params.get('p')) ? params.get('p') : fractal;
     const view = {
+        fractal,
         x: normalizeCoordinate(params.get('x') ?? ''),
         y: normalizeCoordinate(params.get('y') ?? ''),
         zoom: normalizeZoom(params.get('z') ?? ''),
@@ -42,6 +45,7 @@ function readBands(text) {
 export function hash(state) {
     const { view, iterations, autoIterations, colors, bands, preset } = state;
     return '#' + new URLSearchParams({
+        ...(view.fractal !== 'mandelbrot' && { f: view.fractal }),
         x: view.x,
         y: view.y,
         z: view.zoom,

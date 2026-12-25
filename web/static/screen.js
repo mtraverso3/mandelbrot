@@ -26,7 +26,7 @@ export function createScreen(canvas) {
 
     // Two frames, as one may lie beside the view that the other covers
     function addFrame(frame) {
-        frames = [frames[0], ...frames.slice(1).slice(-1), frame];
+        frames = [...frames.slice(0, 1), ...frames.slice(1).slice(-1), frame];
     }
 
     function clear() {
@@ -49,7 +49,10 @@ export function createScreen(canvas) {
     // an already stretched image. Those in other colors than the latest go below it.
     function reproject(from, to) {
         if (!frames.length) keep(from);
+        // Pictures of another fractal tell nothing about this one
+        frames = frames.filter((frame) => frame.view.fractal === to.fractal);
         clear();
+        if (!frames.length) return;
         const { bands } = frames.at(-1);
         const matches = (frame) => frame.bands?.[0] === bands?.[0] && frame.bands?.[1] === bands?.[1];
         const sharpness = (frame) => Math.log2(frame.canvas.width) + depthOf(frame.view);

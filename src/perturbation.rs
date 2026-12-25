@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn steep_skips_do_not_look_interior() {
-        let mut contraction = Contraction(Complex::ONE);
+        let mut contraction = Contraction::<Complex>(Linear::ONE);
         assert!(!contraction.multiply((1e200, -1e200)));
         assert!(!contraction.multiply((0.5, 0.0)));
         assert!((0..400).any(|_| contraction.multiply((0.5, 0.0))));
