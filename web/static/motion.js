@@ -10,6 +10,8 @@ const FRAME_SECONDS = 0.05;
 const MIN_FRAME_SCALE = 0.25;
 // Frames show this much more than the view, as moving on uncovers what is around it
 const MARGIN = 1.25;
+// Up to this much more while zooming out, for what the view uncovers until the next frame
+const MAX_MARGIN = 4;
 // Choosing iterations can cost more than a frame, so only this many doublings of the zoom choose
 // them again
 const CHOOSE_ITERATIONS_EVERY = 3;
@@ -17,11 +19,16 @@ const CHOOSE_ITERATIONS_EVERY = 3;
 const GLIDE_SECONDS = 0.05;
 // In pixels at the edge of the canvas
 const GLIDE_TOLERANCE = 1;
+// The view waits this long for a frame that covers it before it shows blank edges
+const MAX_WAIT_MS = 3000;
+// Halvings of a step to find how much of it the frames cover
+const COVER_STEPS = 6;
 const SETTLE_MS = 150;
 
 /**
- * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, `addFrame(frame)`
- * and `renderKeyframe(view, width, height, chooseIterations)`, `lastRenderSeconds()` of the last
+ * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, `covers(view)`,
+ * whether the frames so far fill it, `addFrame(frame)` and
+ * `renderKeyframe(view, width, height, chooseIterations)`, `lastRenderSeconds()` of the last
  * full render, and `onSettled()`, called once the view has stopped moving.
  */
 export function createMotion(host) {
@@ -29,8 +36,10 @@ export function createMotion(host) {
     let request = 0;
     let lastTime = null;
     let target = null;
-    // The view on screen, which glides towards the target
+    // The view on screen, which follows the target, gliding there or as fast as frames cover it
     let shown = null;
+    let glides = false;
+    let waitingSince = null;
     let drawn = false;
     let movedAt = 0;
     // Bumped to disown the frame in flight
@@ -40,6 +49,8 @@ export function createMotion(host) {
     let framed = null;
     let chosenAt = 0;
     let scale = 1;
+    // Whether a frame was started since the view began to move
+    let moving = false;
 
     const fitScale = (seconds, current) => {
         const fit = seconds > 0 ? current * Math.sqrt(FRAME_SECONDS / seconds) : 1;
@@ -54,9 +65,13 @@ export function createMotion(host) {
             chosenAt = depthOf(from);
             scale = fitScale(host.lastRenderSeconds(), 1);
             lastTime = null;
+            waitingSince = null;
+            moving = false;
         }
         target = to;
-        if (!glide) shown = to;
+        glides = glide;
+        // Drags stay under the pointer, even where that uncovers blank edges
+        if (!glide && zoomRatio(to.zoom, shown.zoom) >= 1) shown = to;
         drawn = false;
         movedAt = performance.now();
         requestFrame();
@@ -71,8 +86,9 @@ export function createMotion(host) {
         const dt = lastTime === null ? 1 / 60 : Math.min((time - lastTime) / 1000, 0.1);
         lastTime = time;
         if (shown !== target) {
-            shown = glided(dt);
-            drawn = false;
+            const next = followed(glides ? Math.exp(-dt / GLIDE_SECONDS) : 0, time);
+            if (next !== shown) drawn = false;
+            shown = next;
         }
         if (!drawn) host.draw(shown);
         drawn = true;
@@ -85,11 +101,35 @@ export function createMotion(host) {
         requestFrame();
     }
 
-    // The view on screen after another `dt` seconds. The point that stays in place between it
-    // and the target, such as the one under the cursor, stays there all the way.
-    function glided(dt) {
+    // The view on screen once only `left` of the way to the target remains, or as far towards
+    // that as the frames cover
+    function followed(left, time) {
+        const next = glided(left);
+        if (host.covers(next)) {
+            waitingSince = null;
+            return next;
+        }
+        waitingSince ??= time;
+        if (time - waitingSince >= MAX_WAIT_MS) return next;
+        let covered = shown;
+        let [near, far] = [1, left];
+        for (let i = 0; i < COVER_STEPS; i++) {
+            const middle = (near + far) / 2;
+            const view = glided(middle);
+            if (host.covers(view)) {
+                covered = view;
+                near = middle;
+            } else {
+                far = middle;
+            }
+        }
+        return covered;
+    }
+
+    // The view between the one on screen and the target with `left` of the way remaining. The
+    // point that stays in place between them, such as the one under the cursor, stays there.
+    function glided(left) {
         const size = host.size();
-        const left = Math.exp(-dt / GLIDE_SECONDS);
         const dx = difference(shown.x, target.x, target.zoom);
         const dy = difference(shown.y, target.y, target.zoom);
         const ratio = zoomRatio(target.zoom, shown.zoom);
@@ -104,7 +144,10 @@ export function createMotion(host) {
     function renderFrame() {
         if (pending || framed === target) return;
         pending = true;
-        const zoomsIn = zoomRatio(target.zoom, framed.zoom) > 1;
+        const ratio = zoomRatio(target.zoom, framed.zoom);
+        // It likely zooms out as much again by the next frame
+        const margin = moving ? Math.min(Math.max(MARGIN / ratio, MARGIN), MAX_MARGIN) : MARGIN;
+        moving = true;
         framed = target;
         const started = epoch;
         const since = performance.now();
@@ -112,7 +155,7 @@ export function createMotion(host) {
         const depth = depthOf(target);
         const choose = Math.abs(depth - chosenAt) >= CHOOSE_ITERATIONS_EVERY;
         if (choose) chosenAt = depth;
-        const view = zoomsIn ? target : magnified(target, 1 / MARGIN);
+        const view = ratio > 1 ? target : magnified(target, 1 / margin);
         const across = (side) => Math.max(1, Math.round(side * scale));
         host.renderKeyframe(view, across(width), across(height), choose).then((frame) => {
             if (started !== epoch) return;
