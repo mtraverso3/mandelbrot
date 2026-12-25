@@ -15,9 +15,6 @@ struct Params {
     check_bulbs: u32,
     normal_shading: u32,
     light: vec2<f32>,
-    inv_band_scale: f32,
-    band_cycle: f32,
-    band_phase: f32,
     pixel_mantissa: f32,
     pixel_exponent: i32,
     use_points: u32,
@@ -33,6 +30,8 @@ struct Params {
     interior: vec4<f32>,
     // Its color, then its reach in pixels
     outline: vec4<f32>,
+    // As in `ShaderColors`
+    bands: array<vec4<f32>, 8>,
     // Each stop's color, then its position in the cycle
     palette: array<vec4<f32>, 32>,
     // (first step, steps) of each level of the skip table; level k advances 2^k iterations

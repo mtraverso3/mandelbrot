@@ -6,10 +6,9 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
+use crate::bands::ColorBands;
 use crate::probe::Tally;
-use crate::render::{
-    ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
-};
+use crate::render::{Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport};
 use crate::{Formula, PackedEscape, ReferenceOrbit, Zoom};
 use buffers::{Buffers, MAX_PASSES, Needs, Params, SLICE_STRIDE, Sample, Slice};
 use futures_channel::oneshot::{self, Receiver};

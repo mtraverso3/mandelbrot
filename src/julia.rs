@@ -1,18 +1,16 @@
 //! Julia sets, small and fast enough to follow the pointer.
 
 use crate::Formula;
+use crate::bands::ColorBands;
 use crate::formula::{Complex, Linear, Map, with_map};
-use crate::render::{ColorBands, ESCAPE_RADIUS_SQR, Escape, RenderOptions, Shading};
+use crate::render::{ESCAPE_RADIUS_SQR, Escape, RenderOptions, Shading};
 use image::Rgb;
 
 /// The picture spans this much, which every Julia set of a point in the Mandelbrot set fits in
 /// but for the tips of a few.
 const SPAN: f64 = 3.6;
 /// Fixed, so that colors do not jump from one Julia set to the next.
-const BANDS: ColorBands = ColorBands {
-    scale: 3.0,
-    phase: 0.0,
-};
+const BANDS: ColorBands = ColorBands::even(3.0, 0.0);
 /// Orbits that shrink their surroundings this much, squared, are drawn into a cycle.
 const CONTRACTED: f64 = 1e-20;
 

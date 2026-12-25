@@ -1,6 +1,7 @@
 //! Host-side mirrors of the shader's structs, and the buffers one render binds.
 
 use super::{GpuError, GpuRenderer, Output};
+use crate::bands::MAX_PIECES;
 use crate::bla::{self, AnyTable};
 use crate::color::MAX_STOPS;
 use crate::deep::with_shared_exponent;
@@ -44,9 +45,6 @@ pub(super) struct Params {
     check_bulbs: u32,
     normal_shading: u32,
     light: [f32; 2],
-    inv_band_scale: f32,
-    band_cycle: f32,
-    band_phase: f32,
     pixel_mantissa: f32,
     pixel_exponent: i32,
     pub(super) use_points: u32,
@@ -54,10 +52,12 @@ pub(super) struct Params {
     stops: u32,
     ambient_light: f32,
     light_boost: f32,
+    _padding: [u32; 3],
     cardioid: [f32; 4],
     bulb: [f32; 4],
     interior: [f32; 4],
     outline: [f32; 4],
+    bands: [[f32; 4]; MAX_PIECES],
     palette: [[f32; 4]; MAX_STOPS],
     skips: [[u32; 4]; MAX_SKIP_LEVELS],
     skip_maps: u32,
@@ -94,9 +94,6 @@ impl Params {
                 as u32,
             normal_shading: (opts.shading == Shading::Normal) as u32,
             light: colors.light,
-            inv_band_scale: colors.inv_band_scale,
-            band_cycle: colors.band_cycle,
-            band_phase: colors.band_phase,
             pixel_mantissa,
             pixel_exponent: pixel_exponent + renderer.unit(),
             use_points: 0,
@@ -104,10 +101,12 @@ impl Params {
             stops: colors.stops,
             ambient_light: colors.ambient_light,
             light_boost: colors.light_boost,
+            _padding: [0; 3],
             cardioid,
             bulb,
             interior: colors.interior,
             outline: colors.outline,
+            bands: colors.bands,
             palette: colors.palette,
             skips: skips.levels,
             skip_maps: skips.maps,

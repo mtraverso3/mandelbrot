@@ -1,4 +1,4 @@
-import { canKeepBands } from './bands.js';
+import { positionIn, sameBands } from './bands.js';
 import { toColoring, tracksDerivative } from './colors.js';
 import { View, chooseBands, difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { createPainter } from './painter.js';
@@ -274,17 +274,17 @@ export function createRenderer(state, screen, host) {
         const { view, iterations, choosing, lastBands } = setup;
         const samples = [...setup.samples.values()];
         const sum = (key) => samples.reduce((total, part) => total + part[key], 0);
-        const [scale, phase, higher] = chooseBands(
+        const [higher, ...bands] = chooseBands(
             new View(view.fractal, view.x, view.y, view.zoom), iterations,
             sum('undecided'), sum('total'), Float64Array.from(samples.flatMap((part) => part.escapes)),
-            lastBands?.[0] ?? NaN, lastBands?.[1] ?? NaN,
+            lastBands ?? [],
         );
         if (choosing && higher) {
             setup.iterations = higher;
             sampleOn();
             return;
         }
-        setup.bands = [scale, phase];
+        setup.bands = bands;
         if (job.choosing) {
             onIterations(iterations);
         } else {
@@ -505,7 +505,7 @@ export function createRenderer(state, screen, host) {
     // The color position of the last render's median point, before density and shift
     function medianPosition() {
         if (!last) return 0;
-        const { bands: [scale, phase], job: { escapes } } = last;
+        const { bands, job: { escapes } } = last;
         const counts = [];
         const step = 2 * Math.max(1, Math.floor(escapes.length / 2 / MEDIAN_SAMPLES));
         for (let i = 1; i < escapes.length; i += step) {
@@ -514,11 +514,11 @@ export function createRenderer(state, screen, host) {
         }
         if (!counts.length) return 0;
         counts.sort((a, b) => a - b);
-        return counts[counts.length >> 1] / scale + phase;
+        return positionIn(bands, counts[counts.length >> 1]);
     }
 
     function colored(escapes, bands, width) {
-        const pixels = recolorEscapes(escapes, width, toColoring(state.colors), bands[0], bands[1]);
+        const pixels = recolorEscapes(escapes, width, toColoring(state.colors), bands);
         return new ImageData(new Uint8ClampedArray(pixels.buffer), width);
     }
 
@@ -581,8 +581,7 @@ export function createRenderer(state, screen, host) {
                 shiftParts: job.shift?.parts,
             });
         } else if (setupServes(job)) {
-            if (job.shift && canKeepBands(setup.bands, job.bands)) {
-                setup.bands = job.bands;
+            if (job.shift && sameBands(setup.bands, job.bands)) {
                 drawShifted();
                 queue = job.shift.parts.flatMap((part) => bandTasks(job.passes[0], part));
             } else {

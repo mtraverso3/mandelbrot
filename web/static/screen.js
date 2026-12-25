@@ -1,3 +1,4 @@
+import { sameBands } from './bands.js';
 import { depthOf, rectIn } from './view.js';
 
 /**
@@ -54,7 +55,7 @@ export function createScreen(canvas) {
         clear();
         if (!frames.length) return;
         const { bands } = frames.at(-1);
-        const matches = (frame) => frame.bands?.[0] === bands?.[0] && frame.bands?.[1] === bands?.[1];
+        const matches = (frame) => sameBands(frame.bands, bands);
         const sharpness = (frame) => Math.log2(frame.canvas.width) + depthOf(frame.view);
         const order = (a, b) => matches(a) - matches(b) || sharpness(a) - sharpness(b);
         for (const frame of [...frames].sort(order)) drawFrom(frame, to);

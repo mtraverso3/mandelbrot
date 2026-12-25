@@ -17,18 +17,18 @@ precision highp usampler2D;
 
 const float CYCLE = 16.0;
 const uint BLOCK_BITS = 12u;
-const float COUNT_BIAS = 16.0;
+const int COUNT_BIAS = 16;
 const float COUNT_UNIT = 65536.0;
 const float QUARTER = 1024.0;
 const float OCTAVE = 256.0;
 const float PIXEL_CODE = 2048.0;
 const float LIGHT_HEIGHT = 1.0;
-// Bands: 1 / scale, cycle, phase and the number of stops. Light: direction, ambient and boost.
-// Outline: color and reach in pixels.
-const int BANDS = 0, LIGHT = 1, INTERIOR = 2, OUTLINE = 3, PALETTE = 4;
+// Palette: the number of stops. Light: direction, ambient and boost.
+// Outline: color and reach in pixels. Bands: start, 1 / scale, cycle and phase of each piece.
+const int STOPS = 0, LIGHT = 1, INTERIOR = 2, OUTLINE = 3, PALETTE = 4, BANDS = 36, PIECES = 8;
 
 uniform usampler2D escapes;
-uniform vec4 colors[36];
+uniform vec4 colors[44];
 uniform bool shaded;
 uniform int height;
 out vec4 color;
@@ -40,7 +40,7 @@ vec2 direction(uint bits) {
 }
 
 vec3 palette(float position) {
-    int stops = int(colors[BANDS].w);
+    int stops = int(colors[STOPS].x);
     int next = 0;
     while (next < stops && colors[PALETTE + next].w <= position) next++;
     vec4 start = colors[PALETTE + (next + stops - 1) % stops];
@@ -55,11 +55,14 @@ void main() {
     uvec2 escape = texelFetch(escapes, ivec2(pixel.x, height - 1 - pixel.y), 0).xy;
     vec3 rgb = colors[INTERIOR].rgb;
     if (escape != uvec2(0xffffffffu)) {
-        uint count = escape.y >> 8u;
+        int count = int(escape.y >> 8u) - COUNT_BIAS;
         float fraction = float(((escape.y & 0xffu) << 8u) | (escape.x >> 24u)) / COUNT_UNIT;
-        float rest = float(count & ((1u << BLOCK_BITS) - 1u)) - COUNT_BIAS + fraction;
-        vec4 bands = colors[BANDS];
-        float position = float(count >> BLOCK_BITS) * bands.y + rest * bands.x + bands.z;
+        vec4 piece = colors[BANDS];
+        // Starts are whole, and those of unused pieces past any count
+        for (int i = 1; i < PIECES && count >= int(colors[BANDS + i].x); i++) piece = colors[BANDS + i];
+        count -= int(piece.x);
+        float rest = float(count & ((1 << BLOCK_BITS) - 1)) + fraction;
+        float position = float(count >> BLOCK_BITS) * piece.z + rest * piece.y + piece.w;
         rgb = palette(position - CYCLE * floor(position / CYCLE));
         if (shaded) {
             vec4 light = colors[LIGHT];
@@ -139,7 +142,7 @@ export function createPainter() {
     function paint({ escapes, width, height }, bands, colors) {
         if (!gl && !failed) start();
         if (!gl || (loaded !== escapes && !load(escapes, width, height))) return null;
-        gl.uniform4fv(uniforms.colors, toColoring(colors).uniforms(width, bands[0], bands[1]));
+        gl.uniform4fv(uniforms.colors, toColoring(colors).uniforms(width, bands));
         gl.uniform1i(uniforms.shaded, colors.shading === 'normal' ? 1 : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return gl.isContextLost() ? null : canvas;

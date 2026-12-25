@@ -163,6 +163,27 @@ for (const gpu of [false, true]) {
             assert.ok(Buffer.from(await pixels(shared)).equals(await pixels(page)));
         });
 
+        test('keeps the colors while zooming in', async () => {
+            const page = await viewer.open('#x=-0.7436438870&y=0.1318259042&z=2');
+            const bands = async () => {
+                await page.waitForTimeout(600);
+                return new URLSearchParams(new URL(page.url()).hash.slice(1)).get('b').split('_');
+            };
+            const start = await bands();
+            assert.equal(start.length, 2);
+            for (let i = 0; i < 5; i++) {
+                const url = page.url();
+                await page.keyboard.press('+');
+                await page.waitForURL((now) => now.href !== url);
+                await finished(page);
+            }
+            const end = await bands();
+            assert.ok(end.length > 2, 'other bands only from some count on');
+            assert.deepEqual(end.slice(0, 2), start);
+            const shared = await viewer.open(new URL(page.url()).hash);
+            assert.ok(Buffer.from(await pixels(shared)).equals(await pixels(page)));
+        });
+
         const setSlider = (page, id, value, type) => page.evaluate(([id, value, type]) => {
             const slider = document.getElementById(id);
             slider.value = value;
@@ -170,14 +191,13 @@ for (const gpu of [false, true]) {
         }, [id, value, type]);
 
         test('previews colors as a fresh render shows them', async () => {
-            const page = await viewer.open('#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&k=003c1e');
+            const view = '#p=spirals&b=9_1_600_20_1000_40&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&k=003c1e';
+            const page = await viewer.open(view);
             await setSlider(page, 'light-angle', 200, 'input');
             await setSlider(page, 'shift', 0.3, 'input');
             await setSlider(page, 'outline', 2, 'input');
             const previewed = await pixels(page);
-            const fresh = await pixels(await viewer.open(
-                '#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&a=200&o=0.3&w=4&k=003c1e',
-            ));
+            const fresh = await pixels(await viewer.open(`${view}&a=200&o=0.3&w=4`));
             const off = previewed.filter((value, i) => Math.abs(value - fresh[i]) > 2).length;
             assert.ok(off < previewed.length / 1000, `${off} of ${previewed.length} channels differ`);
             await setSlider(page, 'shift', 0.3, 'change');

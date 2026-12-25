@@ -1,4 +1,4 @@
-import { canKeepBands } from './bands.js';
+import { sameBands } from './bands.js';
 import { toColoring } from './colors.js';
 import init, { GpuViewer, View } from './mandelbrot_web.js';
 
@@ -60,7 +60,7 @@ function draw({ generation, view, iterations, colors }, { pass, width, height },
     return viewer.draw(
         target(view),
         width, height, iterations, toColoring(colors),
-        bands[0], bands[1],
+        bands,
         (firstRow) => {
             const bitmap = canvas.transferToImageBitmap();
             const band = {
@@ -96,7 +96,7 @@ self.onmessage = async ({ data: job }) => {
             await viewer.refine(
                 target(view),
                 job.width, job.height, job.samples, iterations, toColoring(colors),
-                bands[0], bands[1],
+                bands,
                 job.pixels, job.round,
                 (first, pixels) => self.postMessage({ kind: 'pixels', generation, first, pixels }, [pixels.buffer]),
             );
@@ -106,12 +106,12 @@ self.onmessage = async ({ data: job }) => {
         const chosen = await viewer.chooseBands(
             target(view),
             full.width, full.height, iterations,
-            bands?.[0] ?? NaN, bands?.[1] ?? NaN,
+            bands ?? [],
         );
         if (!chosen) return;
-        // The page only shifts the last picture into place if its colors still suit the view
-        const shifts = job.shiftParts && canKeepBands(chosen, bands);
-        const used = shifts ? bands : Array.from(chosen);
+        // The page only shifts the last picture into place if it keeps its colors
+        const used = Array.from(chosen);
+        const shifts = job.shiftParts && sameBands(used, bands);
         if (shifts) self.postMessage({ kind: 'shift', generation });
         const whole = ({ width, height }) => [{ left: 0, top: 0, width, height }];
         for (const { pass, width, height } of job.passes) {
@@ -126,7 +126,7 @@ self.onmessage = async ({ data: job }) => {
                 const finished = await viewer.render(
                     target(view),
                     width, height, iterations, toColoring(colors),
-                    used[0], used[1],
+                    used,
                     [part.left, part.top, part.width, part.height],
                     pass === 'full',
                     (row, pixels, escapes) => {

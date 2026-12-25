@@ -1,4 +1,5 @@
-use crate::render::{ColorBands, RenderOptions};
+use crate::bands::{ColorBands, MAX_PIECES};
+use crate::render::RenderOptions;
 use image::Rgb;
 use std::fmt::{self, Display};
 use std::str::FromStr;
@@ -384,10 +385,10 @@ impl Outline {
 /// worked out beforehand, as f32 is too coarse for it.
 #[derive(Clone, Copy, Debug)]
 pub struct ShaderColors {
-    pub inv_band_scale: f32,
-    /// How far [`ITERATION_BLOCK`] iterations move the colors, within one cycle.
-    pub band_cycle: f32,
-    pub band_phase: f32,
+    /// The pieces of the bands: where each starts, 1 / its scale, how far [`ITERATION_BLOCK`]
+    /// iterations move its colors, within one cycle, and its phase. Unused ones start past any
+    /// count.
+    pub bands: [[f32; 4]; MAX_PIECES],
     pub light: [f32; 2],
     pub ambient_light: f32,
     pub light_boost: f32,
@@ -401,6 +402,7 @@ pub struct ShaderColors {
 }
 
 const ITERATION_BLOCK: f64 = 4096.0;
+const UNUSED: [f32; 4] = [1e9, 0.0, 0.0, 0.0];
 
 impl RenderOptions {
     /// How to draw a render whose bands are `bands`, or part of one, `image_width` pixels wide as a
@@ -417,10 +419,17 @@ impl RenderOptions {
             let [r, g, b] = stop.color.map(f32::from);
             *entry = [r, g, b, stop.at as f32 * (CYCLE as f32 / STOP_UNITS as f32)];
         }
+        let mut pieces = [UNUSED; MAX_PIECES];
+        for (entry, piece) in pieces.iter_mut().zip(bands.pieces()) {
+            *entry = [
+                piece.start as f32,
+                (1.0 / piece.scale) as f32,
+                (ITERATION_BLOCK / piece.scale).rem_euclid(CYCLE) as f32,
+                piece.phase.rem_euclid(CYCLE) as f32,
+            ];
+        }
         ShaderColors {
-            inv_band_scale: (1.0 / bands.scale) as f32,
-            band_cycle: (ITERATION_BLOCK / bands.scale).rem_euclid(CYCLE) as f32,
-            band_phase: bands.phase.rem_euclid(CYCLE) as f32,
+            bands: pieces,
             light: [x as f32, y as f32],
             ambient_light: shader.ambient as f32,
             light_boost: shader.boost as f32,

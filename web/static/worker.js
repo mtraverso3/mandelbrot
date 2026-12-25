@@ -40,7 +40,7 @@ self.onmessage = async ({ data: task }) => {
     if (task.kind === 'setup') {
         const [chosen, ...used] = setUp(
             target(view), width, height, iterations,
-            bands?.[0] ?? NaN, bands?.[1] ?? NaN,
+            bands ?? [],
         );
         self.postMessage({ ...task, iterations: chosen, bands: used });
         return;
@@ -77,7 +77,7 @@ self.onmessage = async ({ data: task }) => {
             target(view),
             width, height, task.samples, iterations, toColoring(colors),
             task.pixels, task.round,
-            bands[0], bands[1],
+            bands,
         );
         self.postMessage({ ...task, pixels }, [pixels.buffer]);
         return;
@@ -87,9 +87,9 @@ self.onmessage = async ({ data: task }) => {
             target(view),
             width, height, iterations, tracksDerivative(colors),
             task.firstColumn, task.firstRow, task.columnCount, task.rowCount,
-            bands[0], bands[1],
+            bands,
         );
-        const pixels = recolor(escapes, width, toColoring(colors), bands[0], bands[1]);
+        const pixels = recolor(escapes, width, toColoring(colors), bands);
         self.postMessage({ ...task, pixels, escapes }, [pixels.buffer, escapes.buffer]);
         return;
     }
@@ -97,7 +97,7 @@ self.onmessage = async ({ data: task }) => {
         target(view),
         width, height, iterations, toColoring(colors),
         task.firstRow, task.rowCount,
-        bands[0], bands[1],
+        bands,
     );
     self.postMessage({ ...task, pixels }, [pixels.buffer]);
 };

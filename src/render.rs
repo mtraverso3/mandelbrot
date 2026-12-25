@@ -1,3 +1,4 @@
+use crate::bands::{ColorBands, MIN_PROBE_ESCAPES, Spread};
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
 use crate::deep::unit_exponent;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
@@ -95,10 +96,7 @@ impl RenderOptions {
 
     /// The bands to draw a view with whose bands are `bands`.
     pub(crate) fn drawn_bands(&self, bands: ColorBands) -> ColorBands {
-        ColorBands {
-            scale: bands.scale / self.density,
-            phase: bands.phase * self.density + self.shift * CYCLE,
-        }
+        bands.repainted(self.density, self.shift * CYCLE)
     }
 }
 
@@ -124,28 +122,10 @@ pub const PERTURBATION_ZOOM: Zoom = Zoom::from_f64(1e10);
 pub const MAX_ZOOM: Zoom = Zoom::MAX;
 pub(crate) const LANES: usize = 8;
 const PROBE_COLUMNS: usize = 64;
-const MIN_BANDS: f64 = 4.0;
-const MAX_BANDS: f64 = 48.0;
-const ANCHOR_POSITION: f64 = 4.0;
-const MIN_PROBE_ESCAPES: usize = 32;
 pub const MAX_AUTO_ITERATIONS: usize = 400_000;
 const UNDECIDED_FRACTION: f64 = 0.01;
 pub(crate) const CYCLE_CHECK_START: usize = 16;
 pub(crate) const BASE_VIEW_WIDTH: f64 = 3.0;
-
-/// How smooth iteration counts map onto the palette: an escape's position in it is its count
-/// divided by `scale`, plus `phase`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ColorBands {
-    pub scale: f64,
-    pub phase: f64,
-}
-
-impl ColorBands {
-    pub(crate) fn position(self, smooth_iterations: f64) -> f64 {
-        smooth_iterations / self.scale + self.phase
-    }
-}
 
 /// What a coarse grid of a view's points tells about it.
 #[derive(Clone, Copy, Debug)]
@@ -184,8 +164,8 @@ impl Probe {
     /// Bands carried on from `previous`, or chosen afresh.
     pub(crate) fn color_bands(&self, view: &Viewport, previous: Option<ColorBands>) -> ColorBands {
         match previous {
-            Some(previous) => continue_bands(previous, self.spread),
-            None => color_bands(zoom_band_scale(view.zoom), self.spread),
+            Some(previous) => previous.continued(self.spread),
+            None => ColorBands::fresh(zoom_band_scale(view.zoom), self.spread),
         }
     }
 
@@ -204,64 +184,6 @@ pub(crate) fn next_limit(limit: usize) -> Option<usize> {
 /// Whether `count` of the probe's `total` points are enough to matter.
 fn is_many(count: usize, total: usize) -> bool {
     count as f64 > UNDECIDED_FRACTION * total as f64
-}
-
-/// Percentiles of the smooth iteration counts of a view's escapes, 10% to 90%.
-#[derive(Clone, Copy, Debug)]
-struct Spread {
-    low: f64,
-    median: f64,
-    high: f64,
-}
-
-impl Spread {
-    /// `None` when too few points escaped, or all alike, to choose bands from.
-    fn of(smooth: &mut [f64]) -> Option<Self> {
-        if smooth.len() < MIN_PROBE_ESCAPES {
-            return None;
-        }
-        smooth.sort_by(f64::total_cmp);
-        let percentile = |p: f64| smooth[((smooth.len() - 1) as f64 * p).round() as usize];
-        let (low, median, high) = (percentile(0.1), percentile(0.5), percentile(0.9));
-        (high > low).then_some(Self { low, median, high })
-    }
-
-    fn clamp_scale(&self, scale: f64) -> f64 {
-        let spread = self.high - self.low;
-        scale.clamp(spread / MAX_BANDS, spread / MIN_BANDS)
-    }
-}
-
-fn color_bands(zoom_width: f64, spread: Option<Spread>) -> ColorBands {
-    let Some(spread) = spread else {
-        return ColorBands {
-            scale: zoom_width,
-            phase: 0.0,
-        };
-    };
-    let scale = spread.clamp_scale(zoom_width);
-    // Blending the anchor in with the clamp keeps colors continuous while zooming
-    let anchoring = 1.0 - scale.min(zoom_width) / scale.max(zoom_width);
-    ColorBands {
-        scale,
-        phase: anchoring * (ANCHOR_POSITION - spread.low / scale),
-    }
-}
-
-/// Keeps `previous` where its bands suit the view, so points keep their colors while zooming,
-/// and otherwise changes the scale as little as possible while the median escape keeps its color.
-fn continue_bands(previous: ColorBands, spread: Option<Spread>) -> ColorBands {
-    let Some(spread) = spread else {
-        return previous;
-    };
-    let scale = spread.clamp_scale(previous.scale);
-    if scale == previous.scale {
-        return previous;
-    }
-    ColorBands {
-        scale,
-        phase: previous.phase + spread.median / previous.scale - spread.median / scale,
-    }
 }
 
 /// The lowest limit, from the default up by factors of 4, at which almost every point of the
@@ -791,10 +713,7 @@ struct Frame {
 
 impl Frame {
     fn new(view: &Viewport, opts: &RenderOptions) -> Self {
-        let bands = ColorBands {
-            scale: zoom_band_scale(view.zoom),
-            phase: 0.0,
-        };
+        let bands = ColorBands::even(zoom_band_scale(view.zoom), 0.0);
         let unit = unit_exponent(view.zoom);
         Self {
             left: opts.width as f64 / 2.0,
@@ -1391,82 +1310,6 @@ mod tests {
         assert_eq!(moved.pan(-0.1, 1e-5 / 3.0), view);
     }
 
-    fn spread_iterations(low: f64, high: f64) -> Vec<f64> {
-        (0..=100)
-            .map(|i| low + (high - low) * i as f64 / 100.0)
-            .collect()
-    }
-
-    fn fresh_bands(zoom_width: f64, smooth: &mut [f64]) -> (f64, f64) {
-        let bands = color_bands(zoom_width, Spread::of(smooth));
-        (bands.scale, bands.phase)
-    }
-
-    #[test]
-    fn color_bands_keep_zoom_width_within_range() {
-        let (width, phase) = fresh_bands(20.0, &mut spread_iterations(300.0, 1000.0));
-        assert_eq!((width, phase), (20.0, 0.0));
-    }
-
-    #[test]
-    fn color_bands_widen_and_narrow_to_the_view() {
-        let mut few = spread_iterations(100.0, 110.0);
-        let (width, phase) = fresh_bands(1e6, &mut few);
-        assert!((width - 8.0 / MIN_BANDS).abs() < 1e-9);
-        assert!((101.0 / width + phase - ANCHOR_POSITION).abs() < 1e-3);
-
-        let mut many = spread_iterations(15000.0, 30000.0);
-        let (width, _) = fresh_bands(55.0, &mut many);
-        assert!((width - 12000.0 / MAX_BANDS).abs() < 1e-6);
-    }
-
-    #[test]
-    fn color_bands_change_continuously_with_zoom() {
-        let mut iterations = spread_iterations(100.0, 110.0);
-        let limit = 8.0 / MIN_BANDS;
-        let position = |zoom_width: f64, iterations: &mut [f64]| {
-            let (width, phase) = fresh_bands(zoom_width, iterations);
-            105.0 / width + phase
-        };
-        let below = position(limit * (1.0 - 1e-9), &mut iterations);
-        let above = position(limit * (1.0 + 1e-9), &mut iterations);
-        assert!((below - above).abs() < 1e-6, "{below} vs {above}");
-    }
-
-    #[test]
-    fn color_bands_ignore_views_with_few_escapes() {
-        assert_eq!(fresh_bands(133.0, &mut [100.0; 10]), (133.0, 0.0));
-        assert_eq!(fresh_bands(133.0, &mut [100.0; 100]), (133.0, 0.0));
-    }
-
-    #[test]
-    fn continued_bands_stay_while_they_suit_the_view() {
-        let previous = ColorBands {
-            scale: 20.0,
-            phase: 3.7,
-        };
-        let bands = continue_bands(previous, Spread::of(&mut spread_iterations(300.0, 1000.0)));
-        assert_eq!(bands, previous);
-        assert_eq!(
-            continue_bands(previous, Spread::of(&mut [100.0; 10])),
-            previous
-        );
-    }
-
-    #[test]
-    fn continued_bands_move_as_little_as_needed() {
-        let previous = ColorBands {
-            scale: 1e4,
-            phase: 1.25,
-        };
-        let mut iterations = spread_iterations(15000.0, 30000.0);
-        let bands = continue_bands(previous, Spread::of(&mut iterations));
-        assert!((bands.scale - 12000.0 / MIN_BANDS).abs() < 1e-6);
-        let median = 22500.0;
-        let position = |b: ColorBands| median / b.scale + b.phase;
-        assert!((position(bands) - position(previous)).abs() < 1e-9);
-    }
-
     #[test]
     fn continuing_carries_bands_to_the_next_view() {
         let view = Viewport::from_f64(-0.7453, 0.1127, 150.0);
@@ -1514,7 +1357,10 @@ mod tests {
             second.reference_orbit().unwrap()
         ));
         assert_eq!(first.color_bands(), second.color_bands());
-        assert_ne!(first.color_bands().scale, zoom_band_scale(view.zoom));
+        assert_ne!(
+            first.color_bands(),
+            ColorBands::even(zoom_band_scale(view.zoom), 0.0)
+        );
     }
 
     /// Chaotic texture reshuffles with the rounding of another reference, but nothing moves.
@@ -1592,10 +1438,7 @@ mod tests {
             height: 48,
             ..RenderOptions::default()
         };
-        let previous = ColorBands {
-            scale: 1e4,
-            phase: 1.25,
-        };
+        let previous = ColorBands::even(1e4, 1.25);
         let chosen = Renderer::continuing(&view, &opts, None, Some(previous));
         assert_ne!(chosen.color_bands(), previous);
         let given = Renderer::with_bands(&view, &opts, None, chosen.color_bands());

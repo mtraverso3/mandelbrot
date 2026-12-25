@@ -73,13 +73,23 @@ fn pack_direction(normal: vec2<f32>) -> u32 {
     return u32(i32(round(turn * QUARTER))) & 0xfffu;
 }
 
-/// Smooth iterations / band scale + phase, reduced modulo the cycle.
+/// Where `ColorBands` puts a sample, reduced modulo the cycle.
 fn palette_position(sample: Sample) -> f32 {
-    let nu = escape_fraction(sample);
-    let block_mask = (1u << ITERATION_BLOCK_BITS) - 1u;
-    let blocks = f32(sample.iterations >> ITERATION_BLOCK_BITS) * params.band_cycle;
-    let rest = f32(sample.iterations & block_mask) + 1.0 - nu;
-    let position = blocks + rest * params.inv_band_scale + params.band_phase;
+    let rest_of_one = 1.0 - escape_fraction(sample);
+    // Unused pieces start past any count
+    var piece = params.bands[0];
+    for (var i = 1u; i < 8u; i++) {
+        let next = params.bands[i];
+        if f32(i32(sample.iterations) - i32(next.x)) + rest_of_one < 0.0 {
+            break;
+        }
+        piece = next;
+    }
+    // Rounds down below the start as well
+    let iterations = i32(sample.iterations) - i32(piece.x);
+    let blocks = f32(iterations >> ITERATION_BLOCK_BITS) * piece.z;
+    let rest = f32(iterations & ((1 << ITERATION_BLOCK_BITS) - 1)) + rest_of_one;
+    let position = blocks + rest * piece.y + piece.w;
     return position - CYCLE * floor(position / CYCLE);
 }
 
