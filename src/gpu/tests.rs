@@ -1,7 +1,7 @@
 use super::*;
 use crate::recolor::PACKED_INTERIOR;
 use crate::render::colorings;
-use crate::{RenderOptions, Viewport, preset, render};
+use crate::{RenderOptions, Shading, Viewport, preset, render};
 
 /// A renderer of its own for each test, on a device they share: the Vulkan loader can crash when
 /// one thread opens or closes a device while another uses its own.

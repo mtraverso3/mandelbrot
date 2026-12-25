@@ -1,5 +1,5 @@
 import { canKeepBands } from './bands.js';
-import { toColoring } from './colors.js';
+import { toColoring, tracksDerivative } from './colors.js';
 import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { createPainter } from './painter.js';
 import { formatZoom, pixelSize, shorten } from './view.js';
@@ -57,10 +57,10 @@ export function createRenderer(state, screen, host) {
     // The view iterations were last chosen for, and the limit
     let chosen = null;
     let lastRenderSeconds = 0;
-    // The last finished render, `{ job, bands, normals, colors, iterations, samples, smoothed, frame }`.
+    // The last finished render, `{ job, bands, tracked, colors, iterations, samples, smoothed, frame }`.
     // Its `job.escapes` hold what every pixel escaped with, to color it again without iterating
-    // and to keep what stays in view after a pan. `normals` is whether that includes the
-    // directions shading needs, `smoothed` whether `frame`, its picture, is.
+    // and to keep what stays in view after a pan. `tracked` is whether that includes the
+    // directions and distances that shading and outlines need, `smoothed` whether `frame`, its picture, is.
     let last = null;
     const painter = createPainter();
 
@@ -272,7 +272,7 @@ export function createRenderer(state, screen, host) {
             && last.job.width === width && last.job.height === height
             && last.job.onGpu === usesGpu()
             && last.iterations === state.iterations
-            && last.normals === (state.colors.shading === 'normal')
+            && last.tracked === tracksDerivative(state.colors)
             && last.colors === state.colors
             && last.samples === antialiasSamples();
         if (!same) return null;
@@ -326,7 +326,7 @@ export function createRenderer(state, screen, host) {
             && (job === last.job || job?.elapsed !== undefined)
             && last.job.view === state.view
             && last.job.width === canvas.width && last.job.height === canvas.height
-            && (last.normals || state.colors.shading !== 'normal');
+            && (last.tracked || !tracksDerivative(state.colors));
     }
 
     // Shows the finished render in the chosen colors, returning false if the view has
@@ -396,7 +396,7 @@ export function createRenderer(state, screen, host) {
     }
 
     function colored(escapes, bands, width) {
-        const pixels = recolorEscapes(escapes, toColoring(state.colors), bands[0], bands[1]);
+        const pixels = recolorEscapes(escapes, width, toColoring(state.colors), bands[0], bands[1]);
         return new ImageData(new Uint8ClampedArray(pixels.buffer), width);
     }
 
@@ -522,7 +522,7 @@ export function createRenderer(state, screen, host) {
                 last = {
                     job,
                     bands,
-                    normals: state.colors.shading === 'normal',
+                    tracked: tracksDerivative(state.colors),
                     colors: state.colors,
                     iterations: state.iterations,
                     samples: antialiasSamples(),

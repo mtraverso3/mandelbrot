@@ -2,8 +2,8 @@ use clap::builder::PossibleValuesParser;
 use clap::{Args, Parser, Subcommand};
 use image::{ImageFormat, ImageResult, Rgb, RgbImage};
 use mandelbrot::{
-    Coordinate, Light, MAX_ZOOM, PRESETS, Palette, RenderOptions, Renderer, Shading, Viewport,
-    downsample, parse_color, preset, render,
+    Coordinate, Light, MAX_ZOOM, Outline, PRESETS, Palette, RenderOptions, Renderer, Shading,
+    Viewport, downsample, parse_color, preset, render,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -68,6 +68,15 @@ struct Cli {
     /// Strength of the light's shadows, from 0 to 1
     #[arg(long, global = true, default_value_t = Light::default().strength, value_parser = fraction)]
     light_strength: f64,
+
+    /// Fade points near the set into the outline color: how far from it, in thousandths of the
+    /// image's width
+    #[arg(long, global = true, default_value_t = 0.0, value_parser = non_negative)]
+    outline: f64,
+
+    /// Color of the outline, in hex
+    #[arg(long, global = true, default_value = "000000", value_parser = color)]
+    outline_color: Rgb<u8>,
 
     /// Render on the GPU (requires the `gpu` feature)
     #[arg(long, global = true)]
@@ -138,6 +147,13 @@ fn finite(value: &str) -> Result<f64, String> {
         Ok(v) if v.is_finite() => Ok(v),
         Ok(_) => Err("must be finite".into()),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+fn non_negative(value: &str) -> Result<f64, String> {
+    match finite(value)? {
+        v if v >= 0.0 => Ok(v),
+        _ => Err("must not be negative".into()),
     }
 }
 
@@ -243,6 +259,10 @@ fn run(cli: &Cli, view: &Viewport, start: Instant) -> Result<(), String> {
         },
         density: cli.density,
         shift: cli.shift,
+        outline: Outline {
+            width: cli.outline,
+            color: cli.outline_color,
+        },
         ..RenderOptions::default()
     };
     let (img, iterations) = match cli.iterations {

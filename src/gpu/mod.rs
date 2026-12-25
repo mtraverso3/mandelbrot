@@ -9,8 +9,7 @@ mod tests;
 use crate::PackedEscape;
 use crate::ReferenceOrbit;
 use crate::render::{
-    ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Shading,
-    Viewport,
+    ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
 };
 use buffers::{Buffers, Needs, Params, Sample};
 #[cfg(target_arch = "wasm32")]
@@ -98,7 +97,7 @@ impl Variant {
             // As on the CPU, skipped blocks are only long enough to pay for their lookups
             // once perturbation is needed
             skip: zoom >= PERTURBATION_ZOOM,
-            track_derivative: renderer.options().shading == Shading::Normal,
+            track_derivative: renderer.options().tracks_derivative(),
             deep: zoom > DEEP_ZOOM,
             detect_interior: false,
         }

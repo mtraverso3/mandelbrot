@@ -32,6 +32,8 @@ struct Params {
     bulb: vec4<f32>,
     // RGB, 0-255
     interior: vec4<f32>,
+    // Its color, then its reach in pixels
+    outline: vec4<f32>,
     // Each stop's color, then its position in the cycle
     palette: array<vec4<f32>, 32>,
 }
@@ -55,8 +57,7 @@ struct Step {
     radius_exponent: i32,
 }
 
-// Only the derivative's direction is used, so it is kept as mantissa * 2^exponent to stay
-// within f32 range. So are delta, while delta_exponent is negative, and the contraction.
+// The derivative is kept as mantissa * 2^exponent to stay within f32 range. So are delta, while delta_exponent is negative, and the contraction.
 struct State {
     delta: vec2<f32>,
     derivative: vec2<f32>,
@@ -75,7 +76,8 @@ struct State {
 struct Sample {
     iterations: u32,
     norm_sqr: f32,
-    normal: vec2<f32>,
+    // Away from the set, as long as the estimated distance to it in pixels
+    outward: vec2<f32>,
 }
 
 const INTERIOR: u32 = 0xffffffffu;

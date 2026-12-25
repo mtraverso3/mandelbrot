@@ -86,18 +86,27 @@ for (const gpu of [false, true]) {
         }, [id, value, type]);
 
         test('previews colors as a fresh render shows them', async () => {
-            const page = await viewer.open('#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4');
+            const page = await viewer.open('#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&k=003c1e');
             await setSlider(page, 'light-angle', 200, 'input');
             await setSlider(page, 'shift', 0.3, 'input');
+            await setSlider(page, 'outline', 2, 'input');
             const previewed = await pixels(page);
             const fresh = await pixels(await viewer.open(
-                '#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&a=200&o=0.3',
+                '#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&a=200&o=0.3&w=4&k=003c1e',
             ));
             const off = previewed.filter((value, i) => Math.abs(value - fresh[i]) > 2).length;
             assert.ok(off < previewed.length / 1000, `${off} of ${previewed.length} channels differ`);
             await setSlider(page, 'shift', 0.3, 'change');
             assert.ok((await pixels(page)).every((value, i) => Math.abs(value - fresh[i]) <= 2));
             assert.deepEqual(page.errors, []);
+        });
+
+        test('renders again for an outline that flat shading did not prepare', async () => {
+            const page = await viewer.open('#p=spirals&s=flat');
+            await setSlider(page, 'outline', 2, 'change');
+            await finished(page);
+            const fresh = await pixels(await viewer.open('#p=spirals&s=flat&w=4'));
+            assert.ok((await pixels(page)).every((value, i) => Math.abs(value - fresh[i]) <= 2));
         });
 
         test('cycles colors, also in views moved to meanwhile', async () => {

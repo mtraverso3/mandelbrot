@@ -45,6 +45,7 @@ pub(super) struct Params {
     cardioid: [f32; 4],
     bulb: [f32; 4],
     interior: [f32; 4],
+    outline: [f32; 4],
     palette: [[f32; 4]; MAX_STOPS],
 }
 
@@ -58,7 +59,7 @@ impl Params {
     ) -> Self {
         let opts = renderer.options();
         let view = renderer.view();
-        let colors = opts.shader_colors(renderer.color_bands());
+        let colors = renderer.shader_colors();
         let (pixel_mantissa, pixel_exponent) = split(renderer.pixel_size());
         let (left, top) = renderer.origin();
         let (cardioid, bulb) = bulb_terms(orbit);
@@ -93,6 +94,7 @@ impl Params {
             cardioid,
             bulb,
             interior: colors.interior,
+            outline: colors.outline,
             palette: colors.palette,
         }
     }
@@ -209,7 +211,7 @@ impl Step {
 pub(super) struct Sample {
     pub(super) iterations: u32,
     pub(super) norm_sqr: f32,
-    normal: [f32; 2],
+    outward: [f32; 2],
 }
 
 /// What a render needs buffers for.

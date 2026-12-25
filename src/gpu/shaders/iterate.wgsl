@@ -12,6 +12,9 @@ const NO_CHECKPOINT: f32 = 1e30;
 // is capped around 1e100 so a contraction late in the orbit still shows
 const INTERIOR_CONTRACTION: f32 = 1e-6;
 const CONTRACTION_CAP_EXPONENT: i32 = 332;
+// Packed escapes hold distances from 1/256 to 256 pixels
+const MIN_DISTANCE: f32 = 0.00390625;
+const MAX_DISTANCE: f32 = 256.0;
 
 @compute @workgroup_size(8, 8)
 fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -85,7 +88,7 @@ fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
         let z = reference + state.delta;
         let norm_sqr = dot(z, z);
         if norm_sqr > ESCAPE_RADIUS_SQR {
-            samples[index] = Sample(state.n, norm_sqr, normal(z, state.derivative));
+            samples[index] = Sample(state.n, norm_sqr, outward(z, state));
             state.done = 1u;
             break;
         }
@@ -188,9 +191,15 @@ fn exp2_neg(exponent: i32) -> f32 {
     return ldexp(1.0, min(-exponent, 127));
 }
 
-fn normal(z: vec2<f32>, derivative: vec2<f32>) -> vec2<f32> {
-    let u = mul(z, vec2(derivative.x, -derivative.y));
-    return u / length(u);
+/// The escape's `Sample.outward`. |z| ln|z| / |dz/dc| estimates the distance, whose powers of two
+/// are applied at once, as each could be past f32 range.
+fn outward(z: vec2<f32>, state: State) -> vec2<f32> {
+    let slope = normalize_derivative(state);
+    let u = mul(z, vec2(slope.derivative.x, -slope.derivative.y));
+    let modulus = length(z);
+    let distance = modulus * log(modulus) / (length(slope.derivative) * params.pixel_mantissa);
+    let exponent = clamp(-(slope.exponent + params.pixel_exponent), -60, 60);
+    return u / length(u) * clamp(ldexp(distance, exponent), MIN_DISTANCE, MAX_DISTANCE);
 }
 
 /// The CPU renderer's test, for the point `d` from the reference point. With that point's terms

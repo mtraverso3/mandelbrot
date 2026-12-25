@@ -100,6 +100,8 @@ const SUNSET: [[u8; 3]; BUILT_IN_STOPS] = [
     [36, 16, 58],
 ];
 
+const THOUSANDTHS: f64 = 1000.0;
+
 /// The interior's color unless another is chosen.
 pub(crate) const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
 
@@ -341,6 +343,43 @@ impl Light {
     }
 }
 
+/// Fades escapes near the set into a color, which draws its thinnest filaments as smooth lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    /// How far from the set it reaches, in thousandths of the image's width. 0 for no outline.
+    pub width: f64,
+    pub color: Rgb<u8>,
+}
+
+impl Default for Outline {
+    fn default() -> Self {
+        Self {
+            width: 0.0,
+            color: Rgb([0, 0, 0]),
+        }
+    }
+}
+
+impl Outline {
+    /// Its reach in pixels of an image `image_width` pixels wide.
+    pub(crate) fn reach(&self, image_width: f64) -> f64 {
+        self.width / THOUSANDTHS * image_width
+    }
+
+    /// Fades `rgb`, at `distance` from the set, in the unit of `reach`.
+    pub(crate) fn fade(&self, rgb: Rgb<u8>, distance: f64, reach: f64) -> Rgb<u8> {
+        if distance >= reach {
+            return rgb;
+        }
+        let t = distance / reach;
+        let t = t * t * (3.0 - 2.0 * t);
+        Rgb(std::array::from_fn(|i| {
+            let (from, to) = (self.color[i] as f64, rgb[i] as f64);
+            (from + (to - from) * t) as u8
+        }))
+    }
+}
+
 /// The coloring of a render as shaders take it, with the position of whole blocks of iterations
 /// worked out beforehand, as f32 is too coarse for it.
 #[derive(Clone, Copy, Debug)]
@@ -355,6 +394,8 @@ pub struct ShaderColors {
     /// How many entries of `palette` are used.
     pub stops: u32,
     pub interior: [f32; 4],
+    /// Its color, then its reach in pixels.
+    pub outline: [f32; 4],
     /// Each stop's color, then its position in color bands.
     pub palette: [[f32; 4]; MAX_STOPS],
 }
@@ -362,12 +403,15 @@ pub struct ShaderColors {
 const ITERATION_BLOCK: f64 = 4096.0;
 
 impl RenderOptions {
-    /// How to draw a render whose bands are `bands`.
-    pub fn shader_colors(&self, bands: ColorBands) -> ShaderColors {
+    /// How to draw a render whose bands are `bands`, or part of one, `image_width` pixels wide as a
+    /// whole.
+    pub fn shader_colors(&self, bands: ColorBands, image_width: f64) -> ShaderColors {
         let bands = self.drawn_bands(bands);
         let shader = self.light.shader();
         let (x, y) = shader.direction;
         let [red, green, blue] = self.interior.0.map(f32::from);
+        let [outline_red, outline_green, outline_blue] = self.outline.color.0.map(f32::from);
+        let reach = self.outline.reach(image_width) as f32;
         let mut palette = [[0.0; 4]; MAX_STOPS];
         for (entry, stop) in palette.iter_mut().zip(self.palette.stops()) {
             let [r, g, b] = stop.color.map(f32::from);
@@ -382,6 +426,7 @@ impl RenderOptions {
             light_boost: shader.boost as f32,
             stops: self.palette.stops().len() as u32,
             interior: [red, green, blue, 0.0],
+            outline: [outline_red, outline_green, outline_blue, reach],
             palette,
         }
     }
@@ -480,5 +525,20 @@ mod tests {
         let from_below = light(90.0, 1.0);
         assert_eq!(from_below.shade(color, (0.0, -1.0)), Rgb([0, 0, 0]));
         assert_eq!(from_below.shade(color, (0.0, 1.0)), Rgb([14, 142, 255]));
+    }
+
+    #[test]
+    fn outlines_fade_in_towards_the_set() {
+        let outline = Outline {
+            width: 2.0,
+            color: Rgb([0, 100, 200]),
+        };
+        let reach = outline.reach(1500.0);
+        assert_eq!(reach, 3.0);
+        let color = Rgb([200, 100, 0]);
+        assert_eq!(outline.fade(color, 0.0, reach), outline.color);
+        assert_eq!(outline.fade(color, 1.5, reach), Rgb([100, 100, 100]));
+        assert_eq!(outline.fade(color, 3.0, reach), color);
+        assert_eq!(Outline::default().fade(color, 0.0, 0.0), color);
     }
 }
