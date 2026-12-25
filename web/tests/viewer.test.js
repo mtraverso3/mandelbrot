@@ -166,7 +166,8 @@ for (const gpu of [false, true]) {
         test('keeps the colors while zooming in', async () => {
             const page = await viewer.open('#x=-0.7436438870&y=0.1318259042&z=2');
             const bands = async () => {
-                await page.waitForTimeout(600);
+                // The last zoom glides for a while, and the link follows half a second after it
+                await page.waitForTimeout(1500);
                 return new URLSearchParams(new URL(page.url()).hash.slice(1)).get('b').split('_');
             };
             const start = await bands();
