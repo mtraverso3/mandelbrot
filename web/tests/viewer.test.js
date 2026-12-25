@@ -119,8 +119,11 @@ for (const gpu of [false, true]) {
         });
 
         test('uses the CPU only for views too large for the GPU', async () => {
-            const page = await viewer.open('#x=0&y=1&z=1e12&it=2500000', { smallGpu: true });
-            await assertDraws(page, 'CPU');
+            // Inside the set but not at the center of any part of it, so the orbit runs to the limit
+            const page = await viewer.open('#x=-0.1&y=0.1&z=1e12&it=2500000', { smallGpu: true });
+            assert.match(await finished(page), / s on CPU/);
+            assert.ok(describe(await pixels(page)).opaque, 'every pixel should be drawn');
+            assert.deepEqual(page.errors, []);
             await page.evaluate(() => { location.hash = '#p=seahorse-spiral'; });
             await page.waitForFunction((on) => document.querySelector('#render-time').textContent.endsWith(on), device);
             await assertDraws(page);
