@@ -12,11 +12,14 @@ import { setupPlaces } from './places.js';
 import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
 import * as url from './url.js';
-import { leadsTo, pixelSize, presetFor, rectIn, zoomAt } from './view.js';
+import { makeVideo } from './video.js';
+import { formatZoom, leadsTo, pixelSize, presetFor, rectIn, zoomAt } from './view.js';
 
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
 const GPU_KEYFRAME_SCALE = 1.5;
 const RESIZE_SETTLE_MS = 150;
+// Long enough for a download to have begun
+const REVOKE_AFTER_MS = 60000;
 // Color positions in one cycle of a palette, as in color.rs
 const BANDS_PER_CYCLE = 16;
 
@@ -251,6 +254,38 @@ async function findMinibrot() {
     if (found && !moved) flyTo(found);
 }
 
+let videoAbort = null;
+
+// Makes a video into the view and saves it, or calls off the one being made
+async function toggleVideo() {
+    if (videoAbort) {
+        videoAbort.abort();
+        return;
+    }
+    if (autoZoom.active) toggleAutoZoom();
+    videoAbort = new AbortController();
+    const { signal } = videoAbort;
+    const showProgress = (share) => panel.showVideoProgress(share, state.view);
+    showProgress(0);
+    const name = `mandelbrot_zoom_${formatZoom(state.view.zoom)}.mp4`;
+    try {
+        const video = await makeVideo(state, { ...panel.videoChoice(), onProgress: showProgress, signal });
+        save(video, name);
+    } catch (error) {
+        if (!signal.aborted) panel.showError(`Could not make the video: ${error.message}`);
+    }
+    videoAbort = null;
+    showProgress(null);
+}
+
+function save(blob, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), REVOKE_AFTER_MS);
+}
+
 // Goes to the chosen location, in colors chosen afresh
 function goToPreset() {
     state.bands = null;
@@ -310,7 +345,7 @@ async function main() {
     history.replaceState(null, '', url.hash(state));
 
     panel.setupControls(state, {
-        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot, copyLink, toggleJulia,
+        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot, copyLink, toggleJulia, toggleVideo,
         setColors, setDensity, setCycling,
         exportImage: renderer.exportImage,
     });

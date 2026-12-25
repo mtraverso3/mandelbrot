@@ -1,6 +1,7 @@
 import { setupColorControls, updateColorControls } from './colorpanel.js';
 import { maxZoom, presetNames } from './mandelbrot_web.js';
 import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
+import { canMakeVideos, isDeepEnough } from './video.js';
 import { formatZoom, presetFor, shorten } from './view.js';
 
 const DEEP_ZOOM = 1e10;
@@ -22,6 +23,7 @@ export function updateControls(state, devices) {
     const atPreset = preset.x === view.x && preset.y === view.y && preset.zoom === view.zoom;
     $('preset').value = atPreset ? state.preset : 'custom';
     updateColorControls(state.colors);
+    updateVideoControls(view);
     const gpuOption = $('backend').options[0];
     gpuOption.disabled = devices.gpu === null;
     gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : `GPU${devices.gpu ? ` · ${devices.gpu}` : ''}`;
@@ -93,6 +95,34 @@ export function showSearch(state) {
     if (state === 'nothing') setTimeout(() => showSearch('done'), NOTE_MS);
 }
 
+const VIDEO_HINTS = {
+    ready: 'Zooms from the whole set into this view, in these colors.',
+    shallow: 'Zoom in first. The video goes from the whole set into the view you are at.',
+    making: 'You can go on exploring, but keep this tab open.',
+    unsupported: 'This browser cannot make videos.',
+};
+let videoShare = null;
+
+function updateVideoControls(view) {
+    const making = videoShare !== null;
+    const hint = !canMakeVideos() ? 'unsupported' : making ? 'making' : isDeepEnough(view) ? 'ready' : 'shallow';
+    $('video-hint').textContent = VIDEO_HINTS[hint];
+    $('make-video').textContent = making ? `Cancel (${Math.floor(100 * videoShare)}% done)` : 'Make video';
+    $('make-video').disabled = hint === 'shallow' || hint === 'unsupported';
+    for (const id of ['video-size', 'video-seconds']) $(id).disabled = making;
+}
+
+/** Shows that a `share` of a video is made, or with null that none is being made. */
+export function showVideoProgress(share, view) {
+    videoShare = share;
+    updateVideoControls(view);
+}
+
+export function videoChoice() {
+    const [width, height] = $('video-size').value.split('x').map(Number);
+    return { width, height, seconds: Number($('video-seconds').value) };
+}
+
 export const showJulia = (shown) => $('toggle-julia').setAttribute('aria-pressed', String(shown));
 
 export function showCopied() {
@@ -122,7 +152,7 @@ function setPanelCollapsed(collapsed) {
 /**
  * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
  * `goToPreset()`, `zoomOut()`, `render()`, `resize()`, `exportImage(scale)`,
- * `toggleAutoZoom()`, `findMinibrot()`, `copyLink()`, `toggleJulia()`, and what `setupColorControls` takes.
+ * `toggleAutoZoom()`, `findMinibrot()`, `copyLink()`, `toggleJulia()`, `toggleVideo()`, and what `setupColorControls` takes.
  */
 export function setupControls(state, host) {
     const presetSelect = $('preset');
@@ -178,6 +208,7 @@ export function setupControls(state, host) {
     $('zoom-out').addEventListener('click', () => host.zoomOut());
     $('reset').addEventListener('click', () => host.goToPreset());
     $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
+    $('make-video').addEventListener('click', () => host.toggleVideo());
     $('toggle-julia').addEventListener('click', () => host.toggleJulia());
     $('copy-link').addEventListener('click', () => host.copyLink());
     $('find-minibrot').addEventListener('click', () => host.findMinibrot());

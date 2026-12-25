@@ -26,12 +26,14 @@
     <link rel="modulepreload" href="input.js">
     <link rel="modulepreload" href="julia.js">
     <link rel="modulepreload" href="motion.js">
+    <link rel="modulepreload" href="mp4.js">
     <link rel="modulepreload" href="painter.js">
     <link rel="modulepreload" href="panel.js">
     <link rel="modulepreload" href="places.js">
     <link rel="modulepreload" href="renderer.js">
     <link rel="modulepreload" href="screen.js">
     <link rel="modulepreload" href="url.js">
+    <link rel="modulepreload" href="video.js">
     <link rel="modulepreload" href="view.js">
     <link rel="modulepreload" href="mandelbrot_web.js">
 </head>
@@ -65,19 +67,6 @@
             <p id="readout"><span id="zoom"></span><span id="status"></span></p>
             <p id="zoom-limit" hidden>This is the deepest supported zoom.</p>
             <p class="hint" id="deep-hint" hidden>Deep views need more iterations: raise the limit if the image is mostly white.</p>
-
-            <details id="places">
-                <summary>Saved places</summary>
-                <div class="section">
-                    <div class="row even">
-                        <button id="save-place" type="button" title="Keep this view and its colors in this browser">Save this place</button>
-                        <button id="copy-link" type="button" title="Copy a link to this view in these colors">Copy link</button>
-                    </div>
-                    <p class="hint" id="places-empty">Places you save stay in this browser. Links work anywhere.</p>
-                    <p class="hint" id="places-full" hidden>This browser has no room for that. Remove a place first.</p>
-                    <ul id="places-list"></ul>
-                </div>
-            </details>
 
             <details id="colors">
                 <summary>Colors</summary>
@@ -134,6 +123,44 @@
                         <input id="outline-color" type="color" aria-label="Outline color">
                     </div>
                     <button id="reset-colors" type="button">Reset colors</button>
+                </div>
+            </details>
+
+            <details id="places">
+                <summary>Saved places</summary>
+                <div class="section">
+                    <div class="row even">
+                        <button id="save-place" type="button" title="Keep this view and its colors in this browser">Save this place</button>
+                        <button id="copy-link" type="button" title="Copy a link to this view in these colors">Copy link</button>
+                    </div>
+                    <p class="hint" id="places-empty">Places you save stay in this browser. Links work anywhere.</p>
+                    <p class="hint" id="places-full" hidden>This browser has no room for that. Remove a place first.</p>
+                    <ul id="places-list"></ul>
+                </div>
+            </details>
+
+            <details id="video">
+                <summary>Zoom video</summary>
+                <div class="section">
+                    <p class="hint" id="video-hint"></p>
+                    <div class="row even">
+                        <label>Size
+                            <select id="video-size">
+                                <option value="1280x720">1280×720</option>
+                                <option value="1920x1080" selected>1920×1080</option>
+                                <option value="1080x1920">1080×1920, upright</option>
+                            </select>
+                        </label>
+                        <label>Length
+                            <select id="video-seconds">
+                                <option value="10">10 seconds</option>
+                                <option value="20" selected>20 seconds</option>
+                                <option value="40">40 seconds</option>
+                                <option value="60">1 minute</option>
+                            </select>
+                        </label>
+                    </div>
+                    <button id="make-video" type="button">Make video</button>
                 </div>
             </details>
 

@@ -77,6 +77,7 @@ export function createRenderer(state, screen, host) {
 
     // Renders through WebGPU in its own worker when the browser supports it
     const gpu = { worker: null, adapter: '', ready: false };
+    let closed = false;
 
     function startGpu() {
         if (!('gpu' in navigator)) return Promise.resolve();
@@ -84,7 +85,7 @@ export function createRenderer(state, screen, host) {
             const worker = new Worker(new URL('gpu-worker.js', import.meta.url), { type: 'module' });
             const settle = (message) => {
                 clearTimeout(timer);
-                if (message?.kind === 'ready') {
+                if (message?.kind === 'ready' && !closed) {
                     Object.assign(gpu, { worker, adapter: message.adapter, ready: true });
                     worker.onmessage = ({ data }) => onGpuMessage(data);
                     worker.onerror = (event) => onGpuMessage({ kind: 'failed', generation, reason: event.message });
@@ -103,6 +104,14 @@ export function createRenderer(state, screen, host) {
     async function start() {
         startWorkers();
         await startGpu();
+    }
+
+    // Ends its workers for good
+    function close() {
+        stop();
+        closed = true;
+        for (const worker of workers) worker.terminate();
+        gpu.worker?.terminate();
     }
 
     function usesGpu() {
@@ -721,6 +730,7 @@ export function createRenderer(state, screen, host) {
         renderKeyframe,
         exportImage,
         stop,
+        close,
         usesGpu,
         lastRenderSeconds: () => lastRenderSeconds,
         // The GPU's name, or null without one, and the number of CPU workers

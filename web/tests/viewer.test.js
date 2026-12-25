@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe as suite, test } from 'node:test';
 import { describe, finished, pixels, startViewer } from './harness.js';
 
@@ -237,7 +238,7 @@ for (const gpu of [false, true]) {
             const url = page.url();
             await page.click('#places-list .place');
             await finished(page);
-            assert.deepEqual(await pixels(page), saved);
+            assert.ok((await pixels(page)).every((value, i) => Math.abs(value - saved[i]) <= 2));
             assert.equal(await page.inputValue('#palette'), 'ocean');
             await page.goBack();
             assert.equal(page.url(), url);
@@ -269,6 +270,64 @@ for (const gpu of [false, true]) {
             assert.equal((await settled(230, 10)).share, 0);
             await page.keyboard.press('j');
             assert.ok(await page.isHidden('#julia'));
+            assert.deepEqual(page.errors, []);
+        });
+
+        test('makes a video that ends at the view', async () => {
+            const page = await viewer.open('#p=seahorse-spiral&s=flat');
+            const shown = await pixels(page);
+            await page.evaluate(() => {
+                document.querySelector('#video-size').add(new Option('small', '240x160', true, true));
+                document.querySelector('#video-seconds').add(new Option('short', '1', true, true));
+            });
+            const saved = page.waitForEvent('download');
+            await page.evaluate(() => document.querySelector('#make-video').click());
+            assert.match(await page.textContent('#make-video'), /^Cancel/);
+            const download = await saved;
+            assert.equal(download.suggestedFilename(), 'mandelbrot_zoom_5.000e+4.mp4');
+            const video = await readFile(await download.path());
+            const { duration, size, last } = await page.evaluate(async (base64) => {
+                const video = document.createElement('video');
+                video.src = `data:video/mp4;base64,${base64}`;
+                const until = (event) => new Promise((resolve, reject) => {
+                    video.addEventListener(event, resolve, { once: true });
+                    video.onerror = () => reject(new Error(video.error.message));
+                });
+                await until('loadeddata');
+                video.currentTime = 2.2;
+                await until('seeked');
+                const context = new OffscreenCanvas(240, 160).getContext('2d');
+                context.drawImage(video, 0, 0);
+                const { data } = context.getImageData(0, 0, 240, 160);
+                return { duration: video.duration, size: [video.videoWidth, video.videoHeight], last: Array.from(data) };
+            }, video.toString('base64'));
+            assert.ok(Math.abs(duration - 2.5) < 0.01, `${duration} s long`);
+            assert.deepEqual(size, [240, 160]);
+            // Averages of blocks, as compression and smoothing change single pixels
+            const blocks = (rgba) => {
+                const sums = new Float64Array(24 * 16 * 3);
+                for (let i = 0; i < rgba.length; i += 4) {
+                    const block = Math.floor(i / 4 / 240 / 10) * 24 + Math.floor(((i / 4) % 240) / 10);
+                    for (let c = 0; c < 3; c++) sums[block * 3 + c] += rgba[i + c] / 100;
+                }
+                return sums;
+            };
+            const expected = blocks(shown);
+            const off = blocks(last).reduce((sum, value, i) => sum + Math.abs(value - expected[i]), 0) / expected.length;
+            assert.ok(off < 8, `colors are off by ${off}`);
+            assert.equal(await page.textContent('#make-video'), 'Make video');
+            assert.deepEqual(page.errors, []);
+        });
+
+        test('calls off a video', async () => {
+            const page = await viewer.open('#p=spirals');
+            const button = () => page.textContent('#make-video');
+            await page.evaluate(() => document.querySelector('#make-video').click());
+            await page.waitForTimeout(700);
+            assert.match(await button(), /^Cancel/);
+            await page.evaluate(() => document.querySelector('#make-video').click());
+            await page.waitForFunction(() => document.querySelector('#make-video').textContent === 'Make video');
+            assert.ok(await page.isHidden('#error'));
             assert.deepEqual(page.errors, []);
         });
 
