@@ -120,7 +120,7 @@ for (const gpu of [false, true]) {
 
         test('uses the CPU only for views too large for the GPU', async () => {
             // Inside the set but not at the center of any part of it, so the orbit runs to the limit
-            const page = await viewer.open('#x=-0.1&y=0.1&z=1e12&it=2500000', { smallGpu: true });
+            const page = await viewer.open('#x=-0.1&y=0.1&z=1e40&it=2700000', { smallGpu: true });
             assert.match(await finished(page), / s on CPU/);
             assert.ok(describe(await pixels(page)).opaque, 'every pixel should be drawn');
             assert.deepEqual(page.errors, []);
