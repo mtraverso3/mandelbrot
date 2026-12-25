@@ -181,7 +181,9 @@ function setupGestures(canvas, host) {
             view = { x, y, zoom: Number(zoom) };
         }
         const size = pixelSize(view, canvas);
-        const [x, y] = pan(view.x, view.y, view.zoom, (start.x - now.x) * size, (start.y - now.y) * size);
+        // In whole pixels, for the renderer to keep those that stay in view
+        const [px, py] = [start.x - now.x, start.y - now.y].map(Math.round);
+        const [x, y] = pan(view.x, view.y, view.zoom, px * size, py * size);
         host.move({ x, y, zoom: view.zoom });
     });
 
@@ -215,7 +217,8 @@ function setupKeyboard(canvas, host) {
             const [sx, sy] = pans[event.key];
             const view = host.view();
             const size = pixelSize(view, canvas);
-            const [x, y] = pan(view.x, view.y, view.zoom, sx * width * panFraction * size, sy * height * panFraction * size);
+            const [px, py] = [sx * width, sy * height].map((side) => Math.round(side * panFraction));
+            const [x, y] = pan(view.x, view.y, view.zoom, px * size, py * size);
             go({ x, y, zoom: view.zoom });
         } else if (event.key === '+' || event.key === '=') {
             go(zoomAt(host.view(), canvas, width / 2, height / 2, zoom));

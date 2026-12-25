@@ -120,6 +120,38 @@ for (const gpu of [false, true]) {
             assert.notDeepEqual(await pixels(page), start);
         });
 
+        test('renders only the uncovered parts when panning', async () => {
+            for (const antialias of ['1', '2']) {
+                const page = await viewer.open('#p=seahorse-spiral', { antialias });
+                // Both pictures get the same points per pixel, however long smoothing would go on
+                await page.evaluate(() => {
+                    document.querySelector('#refine-idle').checked = false;
+                    window.drawn = 0;
+                    const { putImageData } = CanvasRenderingContext2D.prototype;
+                    CanvasRenderingContext2D.prototype.putImageData = function (image, ...rest) {
+                        // Smoothing puts parts of a whole picture
+                        if (this.canvas.id === 'view' && rest.length === 2) window.drawn += image.width * image.height;
+                        return putImageData.call(this, image, ...rest);
+                    };
+                });
+                for (const key of ['ArrowRight', 'ArrowUp', 'ArrowLeft']) {
+                    await page.keyboard.press(key);
+                    await finished(page);
+                }
+                assert.equal(await page.evaluate(() => window.drawn), 2 * 24 * 160 + 240 * 16);
+                const panned = await pixels(page);
+                await page.evaluate(() => document.querySelector('#backend').dispatchEvent(new Event('change')));
+                await finished(page);
+                const fresh = await pixels(page);
+                assert.ok(await page.evaluate(() => window.drawn) >= 240 * 160, 'rendered in full');
+                let differing = 0;
+                for (let i = 0; i < fresh.length; i += 4) {
+                    if ([0, 1, 2].some((c) => Math.abs(fresh[i + c] - panned[i + c]) > 8)) differing++;
+                }
+                assert.ok(differing < 0.01 * 240 * 160, `${differing} pixels differ with ${antialias} samples`);
+            }
+        });
+
         test('pans by dragging and zooms into a box with Shift', async () => {
             const page = await viewer.open('#p=seahorse-spiral');
             const view = () => {

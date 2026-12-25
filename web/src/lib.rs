@@ -183,7 +183,7 @@ pub fn render_rows_rgba(
     })
 }
 
-/// The rows' packed escapes, for `recolor`.
+/// The packed escapes of part of the picture, for `recolor`.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderEscapes)]
 pub fn render_escapes(
@@ -194,7 +194,9 @@ pub fn render_escapes(
     height: u32,
     max_iterations: u32,
     normal_shading: bool,
+    first_column: u32,
     first_row: u32,
+    column_count: u32,
     row_count: u32,
     band_scale: f64,
     band_phase: f64,
@@ -207,10 +209,10 @@ pub fn render_escapes(
     };
     LAST.with_borrow_mut(|last| {
         let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
-        let row_count = row_count.min(height.saturating_sub(first_row));
-        let mut words = vec![0; width as usize * row_count as usize * 2];
+        let part = renderer.cropped(first_column, first_row, column_count, row_count);
+        let mut words = vec![0; column_count as usize * row_count as usize * 2];
         let (escapes, _) = words.as_chunks_mut();
-        renderer.render_escapes(first_row, escapes);
+        part.render_escapes(0, escapes);
         *last = Some(renderer);
         Ok(words)
     })

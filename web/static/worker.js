@@ -37,7 +37,7 @@ self.onmessage = async ({ data: task }) => {
         const escapes = renderEscapes(
             view.x, view.y, view.zoom,
             width, height, iterations, normal,
-            task.firstRow, task.rowCount,
+            task.firstColumn, task.firstRow, task.columnCount, task.rowCount,
             bands[0], bands[1],
         );
         const pixels = recolor(escapes, normal, palette, bands[0], bands[1]);

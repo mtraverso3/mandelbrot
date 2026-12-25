@@ -1,5 +1,6 @@
-import { recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
-import { formatZoom, shorten } from './view.js';
+import { canKeepBands } from './bands.js';
+import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
+import { formatZoom, pixelSize, shorten } from './view.js';
 
 const PREVIEW_DIVISOR = 4;
 const BAND_PIXELS = 1 << 16;
@@ -8,6 +9,8 @@ const BANDS_PER_WORKER = 4;
 const GPU_START_TIMEOUT_MS = 5000;
 // Renders that finish sooner go straight to full resolution without flashing the preview
 const PREVIEW_DELAY_MS = 150;
+// In pixels, for pans to count as whole ones
+const SHIFT_TOLERANCE = 0.01;
 const GPU_AUTO_SAMPLES = 3;
 const CPU_AUTO_SAMPLES = 2;
 const MAX_REFINE_ROUNDS = 16;
@@ -47,10 +50,11 @@ export function createRenderer(state, screen, host) {
     // The view iterations were last chosen for, and the limit
     let chosen = null;
     let lastRenderSeconds = 0;
-    // What the last finished render's pixels escaped with, `{ job, bands, normals, rows }`, to
-    // color it again without iterating; `normals` is whether that includes the directions
-    // shading needs
-    let escapes = null;
+    // The last finished render, `{ job, bands, normals, iterations, samples, smoothed, frame }`.
+    // Its `job.escapes` hold what every pixel escaped with, to color it again without iterating
+    // and to keep what stays in view after a pan. `normals` is whether that includes the
+    // directions shading needs, `smoothed` whether `frame`, its picture, is.
+    let last = null;
 
     function startWorkers() {
         const count = Math.min(navigator.hardwareConcurrency || 4, 16);
@@ -103,6 +107,8 @@ export function createRenderer(state, screen, host) {
             drawBand(message);
         } else if (message.kind === 'pixels') {
             drawPixels(message);
+        } else if (message.kind === 'shift') {
+            drawShifted();
         } else if (message.kind === 'iterations') {
             onIterations(message.iterations);
         } else if (message.kind === 'failed') {
@@ -119,7 +125,7 @@ export function createRenderer(state, screen, host) {
             } else if (job.refine) {
                 dispatchRefine();
             } else {
-                Object.assign(job, { rows: 0, previewRows: 0, fullBands: [], escapes: [] });
+                Object.assign(job, { done: 0, previewRows: 0, fullBands: [] });
                 dispatchJob();
             }
         }
@@ -161,11 +167,13 @@ export function createRenderer(state, screen, host) {
         setup.holders.add(worker);
     }
 
-    function bandTasks(pass, width, height) {
-        const fewest = Math.ceil(height / (workers.length * BANDS_PER_WORKER));
-        const rowsPerBand = Math.max(1, Math.min(Math.floor(BAND_PIXELS / width), fewest));
+    // Tasks for one part of a pass, by default all of it
+    function bandTasks({ pass, width, height }, part = { left: 0, top: 0, width, height }) {
+        const fewest = Math.ceil(part.height / (workers.length * BANDS_PER_WORKER));
+        const rowsPerBand = Math.max(1, Math.min(Math.floor(BAND_PIXELS / part.width), fewest));
+        const bottom = part.top + part.height;
         const tasks = [];
-        for (let firstRow = 0; firstRow < height; firstRow += rowsPerBand) {
+        for (let firstRow = part.top; firstRow < bottom; firstRow += rowsPerBand) {
             tasks.push({
                 generation,
                 pass,
@@ -176,8 +184,10 @@ export function createRenderer(state, screen, host) {
                 normal: state.shading === 'normal',
                 palette: state.palette,
                 bands: setup.bands,
+                firstColumn: part.left,
+                columnCount: part.width,
                 firstRow,
-                rowCount: Math.min(rowsPerBand, height - firstRow),
+                rowCount: Math.min(rowsPerBand, bottom - firstRow),
             });
         }
         const distance = (t) => Math.abs(t.firstRow + t.rowCount / 2 - height / 2);
@@ -185,16 +195,11 @@ export function createRenderer(state, screen, host) {
     }
 
     // Drops whatever is rendering, so no band of an old view lands on a new one
-    function stopRendering() {
+    function stop() {
         generation++;
         queue = [];
         job = null;
         if (gpu.ready) gpu.worker.postMessage({ kind: 'cancel' });
-    }
-
-    function stop() {
-        stopRendering();
-        escapes = null;
     }
 
     function render() {
@@ -237,40 +242,108 @@ export function createRenderer(state, screen, host) {
         preview.width = Math.max(1, Math.ceil(width / PREVIEW_DIVISOR));
         preview.height = Math.max(1, Math.ceil(height / PREVIEW_DIVISOR));
         const passes = [{ pass: 'full', width, height }];
+        const shift = shiftFromLast();
+        const fields = { preview, previewRows: 0, fullBands: [], escapes: new Uint32Array(width * height * 2), shift };
+        if (shift) fields.bands = last.bands;
         // The preview only beats the stretched last render where that is magnified further than
         // the preview is, or leaves part of the view uncovered
         const previewHelps = !screen.covers(state.view, PREVIEW_DIVISOR);
-        if (previewHelps) passes.unshift({ pass: 'preview', width: preview.width, height: preview.height });
-        startJob({ preview, previewRows: 0, fullBands: [], escapes: [] }, passes);
+        if (previewHelps && !shift) passes.unshift({ pass: 'preview', width: preview.width, height: preview.height });
+        startJob(fields, passes);
+    }
+
+    // How far the view moved from the last finished render, `{ from, dx, dy, parts }` in whole
+    // pixels with the parts of the canvas that uncovered, or null if none of its pixels stay
+    function shiftFromLast() {
+        const { width, height } = canvas;
+        const { view } = state;
+        const same = last
+            && last.job.view.zoom === view.zoom
+            && last.job.width === width && last.job.height === height
+            && last.job.onGpu === usesGpu()
+            && last.iterations === state.iterations
+            && last.normals === (state.shading === 'normal')
+            && last.palette === state.palette
+            && last.samples === antialiasSamples();
+        if (!same) return null;
+        const pixel = pixelSize(view, canvas);
+        const moved = ['x', 'y'].map((axis) => difference(view[axis], last.job.view[axis]) / pixel);
+        const [dx, dy] = moved.map(Math.round);
+        const exact = Math.hypot(moved[0] - dx, moved[1] - dy) < SHIFT_TOLERANCE;
+        if (!exact || (!dx && !dy) || Math.abs(dx) >= width || Math.abs(dy) >= height) return null;
+        const parts = [];
+        const top = Math.max(-dy, 0);
+        const rows = height - Math.abs(dy);
+        if (dy) parts.push({ left: 0, top: dy > 0 ? rows : 0, width, height: Math.abs(dy) });
+        if (dx) parts.push({ left: dx > 0 ? width - dx : 0, top, width: Math.abs(dx), height: rows });
+        return { from: last, dx, dy, parts };
+    }
+
+    // Moves what stays in view of the last render into place, leaving its new parts to render
+    function drawShifted() {
+        const { shift: { from, dx, dy, parts }, escapes, width, height } = job;
+        const left = Math.max(-dx, 0);
+        const columns = width - Math.abs(dx);
+        for (let y = Math.max(-dy, 0); y < Math.min(height - dy, height); y++) {
+            const start = (y + dy) * width + left + dx;
+            escapes.set(from.job.escapes.subarray(2 * start, 2 * (start + columns)), 2 * (y * width + left));
+        }
+        ctx.drawImage(from.frame.canvas, -dx, -dy);
+        job.shifted = true;
+        job.pixels = parts.reduce((sum, part) => sum + part.width * part.height, 0);
+    }
+
+    // Whether only the new parts of the job's picture still need smoothing
+    function smoothsParts() {
+        return job.shifted && job.shift.from.smoothed;
+    }
+
+    // Those of `pixels` that lie in the new parts of a shifted picture, or right beside them
+    function inNewParts(pixels) {
+        const { width, shift: { parts } } = job;
+        const near = (at, start, length) => at >= start - 1 && at <= start + length;
+        return pixels.filter((pixel) => {
+            const x = pixel % width;
+            const y = Math.floor(pixel / width);
+            return parts.some((part) => near(x, part.left, part.width) && near(y, part.top, part.height));
+        });
     }
 
     // Whether the canvas shows a finished render whose escapes can take on the chosen colors.
     // Smoothing may still be running, but starts over with the new colors.
     function canRecolor() {
-        return escapes
-            && (job === escapes.job || job?.elapsed !== undefined)
-            && escapes.job.view === state.view
-            && escapes.job.width === canvas.width && escapes.job.height === canvas.height
-            && (escapes.normals || state.shading !== 'normal');
+        return last
+            && (job === last.job || job?.elapsed !== undefined)
+            && last.job.view === state.view
+            && last.job.width === canvas.width && last.job.height === canvas.height
+            && (last.normals || state.shading !== 'normal');
     }
 
     // Shows the finished render in the chosen palette and shading, returning false if the view has
     // to be rendered again for that
     function recolor() {
         if (!canRecolor()) return false;
-        stopRendering();
-        const { bands, rows, job: { view, width, height } } = escapes;
-        job = { view, bands, started: performance.now(), onGpu: usesGpu(), width, height, rows: height };
-        escapes.job = job;
-        for (const { firstRow, packed } of rows) {
-            const pixels = recolorEscapes(packed, state.shading === 'normal', state.palette, bands[0], bands[1]);
-            const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width);
-            ctx.putImageData(image, 0, firstRow);
-        }
-        screen.keep(view, bands);
+        stop();
+        const { bands, job: { view, width, height, escapes } } = last;
+        const pixels = width * height;
+        job = { view, bands, started: performance.now(), onGpu: usesGpu(), width, height, escapes, pixels, done: pixels };
+        ctx.putImageData(colored(escapes, bands, width), 0, 0);
+        last = {
+            ...last,
+            job,
+            palette: state.palette,
+            samples: antialiasSamples(),
+            smoothed: false,
+            frame: screen.keep(view, bands),
+        };
         smooth('full', bands);
         reportProgress();
         return true;
+    }
+
+    function colored(escapes, bands, width) {
+        const pixels = recolorEscapes(escapes, state.shading === 'normal', state.palette, bands[0], bands[1]);
+        return new ImageData(new Uint8ClampedArray(pixels.buffer), width);
     }
 
     // Renders the view at `scale` times the canvas size, off screen, and downloads it
@@ -281,14 +354,14 @@ export function createRenderer(state, screen, host) {
         target.width = width;
         target.height = height;
         const interrupted = job && !job.exporting && job.elapsed === undefined;
-        stopRendering();
+        stop();
         startJob({ exporting: true, target, interrupted }, [{ pass: 'export', width, height }]);
     }
 
     // Renders `view` off screen for a view on the move, resolving to the finished keyframe
     function renderKeyframe(view, width, height, chooseIterations) {
         return new Promise((resolve) => {
-            stopRendering();
+            stop();
             const target = document.createElement('canvas');
             target.width = width;
             target.height = height;
@@ -302,7 +375,7 @@ export function createRenderer(state, screen, host) {
     }
 
     function startJob(fields, passes) {
-        const last = passes[passes.length - 1];
+        const { width, height } = passes[passes.length - 1];
         job = {
             view: state.view,
             bands: state.bands,
@@ -310,9 +383,11 @@ export function createRenderer(state, screen, host) {
             started: performance.now(),
             onGpu: usesGpu(),
             passes,
-            width: last.width,
-            height: last.height,
-            rows: 0,
+            width,
+            height,
+            // How many pixels to render, and how many are
+            pixels: width * height,
+            done: 0,
         };
         dispatchJob();
         reportProgress();
@@ -328,9 +403,16 @@ export function createRenderer(state, screen, host) {
                 palette: state.palette,
                 bands: job.bands,
                 passes: job.passes,
+                shiftParts: job.shift?.parts,
             });
         } else if (setupServes(job)) {
-            queue = job.passes.flatMap(({ pass, width, height }) => bandTasks(pass, width, height));
+            if (job.shift && canKeepBands(setup.bands, job.bands)) {
+                setup.bands = job.bands;
+                drawShifted();
+                queue = job.shift.parts.flatMap((part) => bandTasks(job.passes[0], part));
+            } else {
+                queue = job.passes.flatMap((pass) => bandTasks(pass));
+            }
             dispatch();
         } else {
             requestSetup(job, state.iterations);
@@ -349,8 +431,8 @@ export function createRenderer(state, screen, host) {
         dispatch();
     }
 
-    function drawBand({ pass, pixels, width, firstRow, rowCount, bands, escapes: packed }) {
-        const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width, rowCount);
+    function drawBand({ pass, pixels, firstColumn, columnCount, firstRow, rowCount, bands, escapes }) {
+        const image = new ImageData(new Uint8ClampedArray(pixels.buffer), columnCount, rowCount);
         if (pass === 'preview') {
             job.preview.getContext('2d').putImageData(image, 0, firstRow);
             job.previewRows += rowCount;
@@ -362,22 +444,37 @@ export function createRenderer(state, screen, host) {
             return;
         }
         const target = pass === 'full' ? ctx : job.target.getContext('2d');
-        target.putImageData(image, 0, firstRow);
-        job.rows += rowCount;
+        target.putImageData(image, firstColumn, firstRow);
+        job.done += columnCount * rowCount;
         if (pass === 'full') {
-            job.fullBands.push({ image, firstRow });
-            job.escapes.push({ packed, firstRow });
+            job.fullBands.push({ image, firstColumn, firstRow });
+            for (let row = 0; row < rowCount; row++) {
+                const packed = escapes.subarray(2 * row * columnCount, 2 * (row + 1) * columnCount);
+                job.escapes.set(packed, 2 * ((firstRow + row) * job.width + firstColumn));
+            }
         }
-        if (job.rows === job.height) {
+        if (job.done === job.pixels) {
             if (pass === 'full') {
-                screen.keep(state.view, bands);
-                lastRenderSeconds = (performance.now() - job.started) / 1000;
-                escapes = { job, bands, normals: state.shading === 'normal', rows: job.escapes };
+                // Had it rendered the whole picture
+                const share = job.pixels / (job.width * job.height);
+                lastRenderSeconds = (performance.now() - job.started) / 1000 / share;
+                last = {
+                    job,
+                    bands,
+                    normals: state.shading === 'normal',
+                    palette: state.palette,
+                    iterations: state.iterations,
+                    samples: antialiasSamples(),
+                    smoothed: false,
+                    frame: screen.keep(state.view, bands),
+                };
                 // Only late previews need these
                 job.fullBands = [];
             }
             if (pass === 'full' || pass === 'keyframe') state.bands = bands;
             smooth(pass, bands);
+            // Or every render would hold on to all those before it
+            job.shift = null;
         }
         reportProgress();
     }
@@ -399,7 +496,10 @@ export function createRenderer(state, screen, host) {
 
     function finishPass(pass) {
         job.elapsed = performance.now() - job.started;
-        if (pass === 'full' && job.refine) screen.keep(state.view, job.refine.bands);
+        if (pass === 'full') {
+            if (job.refine) last.frame = screen.keep(state.view, job.refine.bands);
+            last.smoothed = true;
+        }
         if (pass === 'export') finishExport();
         if (pass === 'keyframe') job.resolve({ canvas: job.target, view: job.view, bands: state.bands });
     }
@@ -407,7 +507,10 @@ export function createRenderer(state, screen, host) {
     function startRefine(pass, bands, samples) {
         const target = (pass === 'full' ? canvas : job.target).getContext('2d');
         const image = target.getImageData(0, 0, job.width, job.height);
-        const pixels = refinePixels(image.data, job.width, job.height);
+        // Smoothed parts of a shifted picture no longer tell which pixels need it
+        const raw = smoothsParts() ? colored(job.escapes, bands, job.width) : image;
+        let pixels = refinePixels(raw.data, job.width, job.height);
+        if (smoothsParts()) pixels = inNewParts(pixels);
         if (!pixels.length) {
             finishPass(pass);
             return;
@@ -492,7 +595,7 @@ export function createRenderer(state, screen, host) {
         if (refine.round === 0) {
             finishPass(refine.pass);
         } else {
-            screen.keep(state.view, refine.bands);
+            last.frame = screen.keep(state.view, refine.bands);
         }
         const more = refine.pass === 'full' && host.refineIdle()
             && refine.round + 1 < MAX_REFINE_ROUNDS && refine.unsettled.length;
@@ -525,7 +628,7 @@ export function createRenderer(state, screen, host) {
         ctx.imageSmoothingEnabled = true;
         ctx.drawImage(job.preview, 0, 0, canvas.width, canvas.height);
         for (const band of job.fullBands) {
-            ctx.putImageData(band.image, 0, band.firstRow);
+            ctx.putImageData(band.image, band.firstColumn, band.firstRow);
         }
     }
 
@@ -539,7 +642,7 @@ export function createRenderer(state, screen, host) {
             onGpu: job.onGpu,
             percent: job.refine
                 ? Math.floor((100 * job.refine.done) / job.refine.pixels.length)
-                : Math.floor((100 * job.rows) / job.height),
+                : Math.floor((100 * job.done) / job.pixels),
             // Milliseconds the finished job took
             elapsed: job.elapsed,
         });
