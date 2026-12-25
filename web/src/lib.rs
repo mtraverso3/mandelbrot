@@ -4,7 +4,8 @@ mod supersample;
 
 use mandelbrot::{
     ColorBands, Coordinate, Formula, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette,
-    ReferenceOrbit, RenderOptions, Renderer, Shading, TinyPoint, Viewport, Zoom, parse_color,
+    ReferenceOrbit, RenderOptions, Renderer, Samples, Shading, Tally, TinyPoint, Viewport, Zoom,
+    parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -12,6 +13,8 @@ use wasm_bindgen::prelude::*;
 thread_local! {
     // Tasks of one view share its reference orbit
     static LAST: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+    // The parts of a view's points sampled last, by `(part, parts)`, to go on from at a higher limit
+    static SAMPLES: RefCell<Vec<((usize, usize), Samples)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// For moving around, which is the same in every fractal.
@@ -132,7 +135,8 @@ fn to_strings(view: &Viewport) -> Vec<String> {
 }
 
 /// Chooses the color bands of a view, carried on from the given ones unless they are NaN, and
-/// its iteration limit too unless given one: `[iterations, scale, phase]`.
+/// its iteration limit too unless given one: `[iterations, scale, phase]`. [`sample`] shares
+/// the same work out between workers.
 #[wasm_bindgen(js_name = setUp)]
 pub fn set_up(
     view: View,
@@ -164,15 +168,15 @@ pub fn set_up(
     })
 }
 
-/// The reference orbit `setUp` used, as the last arguments of [`share_orbit`], to hand it to
-/// other workers. Empty for views that need none.
-#[wasm_bindgen(js_name = lastOrbit)]
-pub fn last_orbit() -> js_sys::Array {
-    LAST.with_borrow(|last| {
-        let parts = js_sys::Array::new();
-        let Some(renderer) = last else {
-            return parts;
-        };
+/// Computes the reference orbit of a view, as the last arguments of [`share_orbit`], to hand it
+/// to other workers. Empty for views that need none.
+#[wasm_bindgen(js_name = computeOrbit)]
+pub fn compute_orbit(view: View, width: u32, height: u32, max_iterations: u32) -> js_sys::Array {
+    let view = view.0;
+    let opts = options(width, height, max_iterations, RenderOptions::default());
+    let parts = js_sys::Array::new();
+    LAST.with_borrow_mut(|last| {
+        let renderer = Renderer::unprobed(&view, &opts, last.as_ref());
         if let Some(orbit) = renderer.reference_orbit() {
             let (x, y) = orbit.center();
             let points = orbit.points_within(renderer.max_iterations());
@@ -191,8 +195,67 @@ pub fn last_orbit() -> js_sys::Array {
             parts.push(&js_sys::Float64Array::from(&tiny[..]).into());
             parts.push(&js_sys::Float64Array::from(&points[..]).into());
         }
-        parts
-    })
+        *last = Some(renderer);
+    });
+    parts
+}
+
+/// Follows one in `parts` of the points that choose a view's color bands and iteration limit:
+/// `[limit, undecided, total, ...escapes]`, as in [`Tally`]. `limit` is the next to try when
+/// choosing one, if this part alone can tell, or else 0. Quickest after the same part of the view
+/// at a lower limit.
+#[wasm_bindgen]
+pub fn sample(
+    view: View,
+    width: u32,
+    height: u32,
+    max_iterations: u32,
+    part: usize,
+    parts: usize,
+) -> Vec<f64> {
+    let view = view.0;
+    let opts = options(width, height, max_iterations, RenderOptions::default());
+    let earlier = SAMPLES.with_borrow_mut(|held| {
+        held.retain(|(_, samples)| *samples.view() == view);
+        let index = held.iter().position(|&(which, _)| which == (part, parts))?;
+        Some(held.swap_remove(index).1)
+    });
+    let samples = LAST.with_borrow_mut(|last| {
+        let renderer = Renderer::unprobed(&view, &opts, last.as_ref());
+        let samples = Samples::follow(&renderer, part, parts, earlier);
+        *last = Some(renderer);
+        samples
+    });
+    let tally = samples.tally();
+    let higher = samples.higher_limit().unwrap_or(0);
+    SAMPLES.with_borrow_mut(|held| held.push(((part, parts), samples)));
+    let mut values = vec![higher as f64, tally.undecided as f64, tally.total as f64];
+    values.extend(tally.escapes);
+    values
+}
+
+/// Chooses color bands, carried on from the given ones unless they are NaN, from the escapes
+/// that all parts of [`sample`] found: `[scale, phase, limit]`, with the next iteration limit to
+/// try when choosing one, or 0 to settle for this one.
+#[wasm_bindgen(js_name = chooseBands)]
+pub fn choose_bands(
+    view: View,
+    max_iterations: u32,
+    undecided: usize,
+    total: usize,
+    escapes: Vec<f64>,
+    band_scale: f64,
+    band_phase: f64,
+) -> Vec<f64> {
+    let view = view.0;
+    let tally = Tally {
+        escapes,
+        undecided,
+        total,
+    };
+    let bands = bands(band_scale, band_phase);
+    let (bands, higher) = tally.choose(&view, max_iterations as usize, bands);
+    vec![bands.scale, bands.phase, higher.unwrap_or(0) as f64]
 }
 
 fn copy_points(points: &js_sys::Float64Array) -> Vec<(f64, f64)> {
@@ -231,6 +294,8 @@ pub fn share_orbit(
     // The wasm heap never shrinks, so the last orbit has to go before the next one arrives,
     // and its points are never held twice
     LAST.set(None);
+    // Samples hold on to their view's orbit
+    SAMPLES.with_borrow_mut(|held| held.retain(|(_, samples)| *samples.view() == view));
     let points = copy_points(points);
     let (tiny, _) = tiny.as_chunks::<5>();
     let tiny = tiny
@@ -253,7 +318,7 @@ pub fn share_orbit(
     Ok(())
 }
 
-/// Renders rows of the view with the color bands [`set_up`] chose.
+/// Renders rows of the view with the color bands [`choose_bands`] chose.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderRows)]
 pub fn render_rows_rgba(

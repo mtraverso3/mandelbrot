@@ -2,7 +2,7 @@ use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
 use crate::deep::unit_exponent;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::ReferenceOrbit;
-use crate::probe::Points;
+use crate::probe::{Points, Tally};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use crate::{Coordinate, Formula, Scaled, Zoom};
 use image::{Rgb, RgbImage};
@@ -156,38 +156,54 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
-    pub(crate) fn new(outcomes: &[Outcome], formula: Formula, max_iterations: usize) -> Self {
-        let mut smooth: Vec<f64> = outcomes
-            .iter()
-            .filter_map(|outcome| match outcome {
-                Outcome::Escaped(escape) => Some(escape.smooth_iterations()),
-                _ => None,
-            })
-            .collect();
-        let many = |count: usize| count as f64 > UNDECIDED_FRACTION * outcomes.len() as f64;
-        let undecided = outcomes
-            .iter()
-            .filter(|outcome| matches!(outcome, Outcome::Undecided))
-            .count();
+    pub(crate) fn new(mut tally: Tally, formula: Formula, max_iterations: usize) -> Self {
         // Folded fractals hold points that wander forever without settling, which no limit
         // decides. Once hardly any point still escapes late, the undecided ones are likely those.
-        let late = smooth.iter().filter(|&&n| n > max_iterations as f64 / 4.0);
         let wandering = formula != Formula::Mandelbrot
-            && smooth.len() >= MIN_PROBE_ESCAPES
-            && !many(late.count());
+            && tally.escapes.len() >= MIN_PROBE_ESCAPES
+            && !is_many(tally.late(max_iterations), tally.total);
         Self {
-            spread: Spread::of(&mut smooth),
-            undecided: many(undecided) && !wandering,
+            undecided: is_many(tally.undecided, tally.total) && !wandering,
+            spread: Spread::of(&mut tally.escapes),
         }
     }
 
+    /// Whether a probe of `total` points is sure to find `max_iterations` too low, whatever became
+    /// of those that are not in `tally`.
+    pub(crate) fn shows_too_low(
+        tally: &Tally,
+        total: usize,
+        formula: Formula,
+        max_iterations: usize,
+    ) -> bool {
+        let wandering =
+            formula != Formula::Mandelbrot && !is_many(tally.late(max_iterations), total);
+        is_many(tally.undecided, total) && !wandering
+    }
+
     /// Bands carried on from `previous`, or chosen afresh.
-    fn color_bands(&self, zoom_width: f64, previous: Option<ColorBands>) -> ColorBands {
+    pub(crate) fn color_bands(&self, view: &Viewport, previous: Option<ColorBands>) -> ColorBands {
         match previous {
             Some(previous) => continue_bands(previous, self.spread),
-            None => color_bands(zoom_width, self.spread),
+            None => color_bands(zoom_band_scale(view.zoom), self.spread),
         }
     }
+
+    /// The next limit to try when choosing one, unless this settles for `limit`.
+    pub(crate) fn higher_limit(&self, limit: usize) -> Option<usize> {
+        self.undecided.then(|| next_limit(limit))?
+    }
+}
+
+/// The limit to try after `limit`, unless that is the last.
+pub(crate) fn next_limit(limit: usize) -> Option<usize> {
+    let higher = limit * 4;
+    (higher <= MAX_AUTO_ITERATIONS).then_some(higher)
+}
+
+/// Whether `count` of the probe's `total` points are enough to matter.
+fn is_many(count: usize, total: usize) -> bool {
+    count as f64 > UNDECIDED_FRACTION * total as f64
 }
 
 /// Percentiles of the smooth iteration counts of a view's escapes, 10% to 90%.
@@ -265,6 +281,11 @@ fn probe_rows(width: u32, height: u32) -> usize {
     ((PROBE_COLUMNS as f64 * aspect).round() as usize).clamp(1, 4 * PROBE_COLUMNS)
 }
 
+/// How many points that grid has.
+pub(crate) fn probe_points(width: u32, height: u32) -> usize {
+    probe_rows(width, height) * PROBE_COLUMNS
+}
+
 pub fn render(view: &Viewport, opts: &RenderOptions) -> RgbImage {
     Renderer::new(view, opts).render()
 }
@@ -307,6 +328,10 @@ impl Renderer {
 
     pub fn view(&self) -> &Viewport {
         &self.view
+    }
+
+    pub(crate) fn options(&self) -> &RenderOptions {
+        &self.opts
     }
 
     pub fn max_iterations(&self) -> usize {
@@ -364,9 +389,13 @@ impl Renderer {
             let followed = points
                 .take()
                 .and_then(|points| points.with_orbit(renderer.orbit.as_ref()));
-            let points = points.insert(followed.unwrap_or_else(|| renderer.probe_points()));
+            let points = points.insert(followed.unwrap_or_else(|| renderer.probe_points(0, 1)));
             points.follow(opts.max_iterations);
-            Probe::new(&points.outcomes, view.formula, opts.max_iterations)
+            Probe::new(
+                Tally::of(&points.outcomes),
+                view.formula,
+                opts.max_iterations,
+            )
         });
         renderer.set_probe(probe, bands);
         renderer
@@ -399,7 +428,8 @@ impl Renderer {
     }
 
     /// Takes over what it can from `previous`, including the outcome of probing the same view.
-    fn unprobed(view: &Viewport, opts: &RenderOptions, previous: Option<&Renderer>) -> Self {
+    /// Color bands are left to choose.
+    pub fn unprobed(view: &Viewport, opts: &RenderOptions, previous: Option<&Renderer>) -> Self {
         let rows = |opts: &RenderOptions| probe_rows(opts.width, opts.height);
         let mut renderer = Self {
             view: view.clone(),
@@ -426,7 +456,7 @@ impl Renderer {
     }
 
     pub(crate) fn set_probe(&mut self, probe: Probe, bands: Option<ColorBands>) {
-        self.set_bands(probe.color_bands(zoom_band_scale(self.view.zoom), bands));
+        self.set_bands(probe.color_bands(&self.view, bands));
         self.probe = Some(probe);
     }
 
@@ -437,19 +467,18 @@ impl Renderer {
 
     /// The next limit to try when choosing one, unless the probe settled for this one.
     pub(crate) fn higher_limit(&self) -> Option<usize> {
-        let limit = self.opts.max_iterations * 4;
-        let undecided = self.probe.is_some_and(|probe| probe.undecided);
-        (undecided && limit <= MAX_AUTO_ITERATIONS).then_some(limit)
+        self.probe?.higher_limit(self.opts.max_iterations)
     }
 
     fn probe_rows(&self) -> usize {
         probe_rows(self.opts.width, self.opts.height)
     }
 
-    fn probe_points(&self) -> Points {
+    /// Every one in `parts` of the points to probe, from the one at `part`.
+    pub(crate) fn probe_points(&self, part: usize, parts: usize) -> Points {
         let (width, height) = (self.opts.width as f64, self.opts.height as f64);
         let rows = self.probe_rows();
-        let offsets = (0..rows * PROBE_COLUMNS).map(|point| {
+        let offsets = (part..rows * PROBE_COLUMNS).step_by(parts).map(|point| {
             let x = (point % PROBE_COLUMNS) as f64 + 0.5;
             let y = (point / PROBE_COLUMNS) as f64 + 0.5;
             self.frame
@@ -723,10 +752,6 @@ impl Renderer {
     /// Where the reference point lies, in pixels from the top left.
     pub(crate) fn origin(&self) -> (f64, f64) {
         (self.frame.left, self.frame.top)
-    }
-
-    pub(crate) fn options(&self) -> &RenderOptions {
-        &self.opts
     }
 
     /// In units of 2 to the power of [`Self::unit`].

@@ -6,6 +6,7 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
+use crate::probe::Tally;
 use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
 };
@@ -426,7 +427,7 @@ impl GpuRenderer {
             .await?;
         Ok(finished.then(|| {
             Probe::new(
-                &outcomes,
+                Tally::of(&outcomes),
                 renderer.view().formula,
                 renderer.max_iterations(),
             )
