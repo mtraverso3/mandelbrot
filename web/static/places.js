@@ -1,5 +1,5 @@
 import { hash } from './url.js';
-import { formatZoom } from './view.js';
+import { describeZoom } from './view.js';
 
 // Places saved in this browser, latest first: `{ id, name, hash, picture }`, with the link to one
 // and a small picture of it as a data URL.
@@ -52,7 +52,6 @@ function row(place, open) {
     const go = document.createElement('button');
     go.type = 'button';
     go.className = 'place';
-    go.title = 'Go to this place';
     go.setAttribute('aria-label', `Go to ${place.name}`);
     const picture = document.createElement('img');
     picture.src = place.picture;
@@ -71,8 +70,7 @@ function row(place, open) {
 
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.textContent = '✕';
-    remove.title = 'Remove this place';
+    remove.textContent = '×';
     remove.setAttribute('aria-label', `Remove ${place.name}`);
     remove.addEventListener('click', () => change((places) => places.filter((other) => other.id !== place.id)));
     item.append(go, name, remove);
@@ -99,10 +97,10 @@ export function setupPlaces(state, canvas, open) {
         $('places-list').hidden = places.length === 0;
     };
     $('save-place').addEventListener('click', () => {
-        const preset = $('preset').value;
+        const preset = $('preset').selectedOptions[0];
         const place = {
             id: `${Date.now()}-${Math.random()}`,
-            name: preset === 'custom' ? `Zoom ${formatZoom(state.view.zoom)}` : preset,
+            name: preset.value === 'custom' ? describeZoom(state.view.zoom) : preset.text,
             hash: hash(state),
             picture: pictureOf(canvas),
         };

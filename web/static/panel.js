@@ -2,7 +2,7 @@ import { setupColorControls, updateColorControls } from './colorpanel.js';
 import { maxZoom, presetNames } from './mandelbrot_web.js';
 import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
 import { canMakeVideos, isDeepEnough } from './video.js';
-import { depthOf, formatZoom, presetFor, shorten } from './view.js';
+import { depthOf, describeZoom, presetFor, shorten } from './view.js';
 
 // In doublings of the zoom
 const DEEP = Math.log2(1e10);
@@ -27,43 +27,33 @@ export function updateControls(state, devices) {
     updateVideoControls(view);
     const gpuOption = $('backend').options[0];
     gpuOption.disabled = devices.gpu === null;
-    gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : `GPU${devices.gpu ? ` · ${devices.gpu}` : ''}`;
-    $('backend').options[1].textContent = `CPU · ${devices.workers} workers`;
+    gpuOption.textContent = devices.gpu === null ? 'GPU (unavailable)' : 'GPU';
     $('backend').value = devices.gpu === null ? 'cpu' : state.backend;
     $('iterations').value = state.iterations;
     $('auto-iterations').checked = state.autoIterations;
     const digits = Math.max(15, Math.ceil(depthOf(view) * Math.log10(2)) + 5);
     const imaginary = view.y.startsWith('-') ? `− ${shorten(view.y.slice(1), digits)}` : `+ ${shorten(view.y, digits)}`;
     $('center').textContent = `${shorten(view.x, digits)} ${imaginary}i`;
-    $('zoom').textContent = `${formatZoom(view.zoom)}×`;
+    $('zoom').textContent = describeZoom(view.zoom);
     $('zoom-limit').hidden = view.zoom !== maxZoom();
     $('deep-hint').hidden = state.autoIterations || depthOf(view) < DEEP;
 }
 
-// Shows the `progress` a renderer reports
+// Shows the `progress` a renderer reports: nothing next to the zoom once a render is done, but
+// how long it took in the settings
 export function updateStatus(progress) {
-    const status = $('status');
-    if (!progress) {
-        status.textContent = '';
-        return;
-    }
-    const device = progress.onGpu ? 'GPU' : 'CPU';
-    if (progress.choosing) {
-        status.textContent = `Choosing iterations on ${device}…`;
-        return;
-    }
-    const seconds = `${((progress.elapsed ?? 0) / 1000).toFixed(2)} s`;
-    const { percent } = progress;
-    if (progress.exporting) {
-        status.textContent = progress.elapsed === undefined ? `Saving… ${percent}%` : `Saved in ${seconds}`;
-    } else if (progress.keyframe) {
-        status.textContent = `Next frame ${percent}% on ${device}`;
-    } else if (progress.elapsed === undefined) {
-        status.textContent = `${progress.smoothing ? 'Smoothing' : 'Rendering'}… ${percent}%`;
-    } else {
-        const refining = progress.refining ? ' · refining' : '';
-        status.textContent = `${seconds} on ${device}${refining}`;
-    }
+    $('status').textContent = statusOf(progress);
+    const done = progress?.elapsed !== undefined && !progress.keyframe;
+    $('render-time').textContent = done
+        ? `${(progress.elapsed / 1000).toFixed(2)} s on ${progress.onGpu ? 'GPU' : 'CPU'}` : '';
+}
+
+function statusOf(progress) {
+    // While zooming, the picture shows how it goes
+    if (!progress || progress.keyframe || progress.elapsed !== undefined) return '';
+    if (progress.choosing) return 'Rendering';
+    const task = progress.exporting ? 'Saving' : progress.smoothing ? 'Smoothing' : 'Rendering';
+    return `${task} ${progress.percent}%`;
 }
 
 export function resolutionScale() {
@@ -81,7 +71,7 @@ export const refinesIdle = () => $('refine-idle').checked;
 export const zoomSpeed = () => Number($('zoom-speed').value);
 
 export function showAutoZoom(active) {
-    $('autozoom').textContent = active ? '⏸ Stop zooming' : '▶ Auto zoom';
+    $('autozoom').textContent = active ? 'Stop zooming' : 'Auto zoom';
     $('autozoom').setAttribute('aria-pressed', String(active));
 }
 
@@ -90,7 +80,7 @@ const NOTE_MS = 2000;
 /** Shows whether a search for a minibrot is `'running'`, `'done'` or found `'nothing'`. */
 export function showSearch(state) {
     const button = $('find-minibrot');
-    const labels = { running: 'Searching…', done: 'Find a minibrot', nothing: 'No minibrot nearby' };
+    const labels = { running: 'Searching', done: 'Find a minibrot', nothing: 'None nearby' };
     button.disabled = state !== 'done';
     button.textContent = labels[state];
     if (state === 'nothing') setTimeout(() => showSearch('done'), NOTE_MS);
@@ -99,8 +89,8 @@ export function showSearch(state) {
 const VIDEO_HINTS = {
     ready: '',
     shallow: 'Zoom in first to make a video.',
-    making: 'You can go on exploring, but keep this tab open.',
-    unsupported: 'This browser cannot make videos.',
+    making: 'Keep this tab open.',
+    unsupported: 'Your browser can\'t make videos.',
 };
 let videoShare = null;
 
@@ -109,7 +99,7 @@ function updateVideoControls(view) {
     const hint = !canMakeVideos() ? 'unsupported' : making ? 'making' : isDeepEnough(view) ? 'ready' : 'shallow';
     $('video-hint').textContent = VIDEO_HINTS[hint];
     $('video-hint').hidden = hint === 'ready';
-    $('make-video').textContent = making ? `Cancel, ${Math.floor(100 * videoShare)}%` : 'Make video';
+    $('make-video').textContent = making ? `Cancel (${Math.floor(100 * videoShare)}%)` : 'Make video';
     $('make-video').disabled = hint === 'shallow' || hint === 'unsupported';
     for (const id of ['video-size', 'video-seconds']) $(id).disabled = making;
 }
@@ -161,9 +151,10 @@ function setPanelCollapsed(collapsed) {
 export function setupControls(state, host) {
     const presetSelect = $('preset');
     for (const name of presetNames()) {
-        presetSelect.add(new Option(name, name));
+        const label = name[0].toUpperCase() + name.slice(1).replaceAll('-', ' ');
+        presetSelect.add(new Option(label, name));
     }
-    presetSelect.add(new Option('Custom view', 'custom', false, false));
+    presetSelect.add(new Option('Custom', 'custom', false, false));
     presetSelect.lastElementChild.disabled = true;
 
     presetSelect.addEventListener('change', () => {

@@ -121,7 +121,7 @@ for (const gpu of [false, true]) {
             const page = await viewer.open('#x=0&y=1&z=1e12&it=2500000', { smallGpu: true });
             await assertDraws(page, 'CPU');
             await page.evaluate(() => { location.hash = '#p=seahorse-spiral'; });
-            await page.waitForFunction((on) => document.querySelector('#status').textContent.endsWith(on), device);
+            await page.waitForFunction((on) => document.querySelector('#render-time').textContent.endsWith(on), device);
             await assertDraws(page);
         });
 
@@ -151,7 +151,7 @@ for (const gpu of [false, true]) {
         test('shares the exact picture by link', async () => {
             const page = await viewer.open('#p=spirals');
             await page.keyboard.press('-');
-            await page.waitForFunction(() => !/ s on /.test(document.querySelector('#status').textContent));
+            await page.waitForFunction(() => !/ s on /.test(document.querySelector('#render-time').textContent));
             await finished(page);
             await page.waitForTimeout(600);
             const shared = await viewer.open(new URL(page.url()).hash);
@@ -294,7 +294,8 @@ for (const gpu of [false, true]) {
             for (const key of ['+', 'ArrowLeft']) {
                 const url = page.url();
                 await page.keyboard.press(key);
-                assert.notEqual(page.url(), url);
+                // Playwright hears of a new URL a moment later
+                await page.waitForURL((now) => now.href !== url);
                 await finished(page);
             }
             await assertDraws(page);
@@ -324,7 +325,7 @@ for (const gpu of [false, true]) {
             assert.equal(await page.inputValue('#palette'), 'ocean');
             await page.goBack();
             assert.equal(page.url(), url);
-            await page.click('#places-list [title^=Remove]');
+            await page.click('#places-list [aria-label^=Remove]');
             assert.equal(await page.locator('#places-list li').count(), 0);
             assert.ok(await page.isHidden('#places-list'));
             assert.deepEqual(page.errors, []);

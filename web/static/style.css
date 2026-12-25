@@ -1,10 +1,10 @@
 :root {
-    --panel-bg: rgba(12, 14, 24, 0.82);
+    --panel-bg: rgba(28, 28, 28, 0.96);
     --panel-border: rgba(255, 255, 255, 0.12);
-    --text: #e8eaf2;
-    --muted: rgba(232, 234, 242, 0.65);
+    --text: #eee;
+    --muted: #bbb;
     --accent: #f8c95f;
-    --control-bg: rgba(255, 255, 255, 0.08);
+    --control-bg: #3a3a3a;
     color-scheme: dark;
 }
 
@@ -45,9 +45,7 @@ html, body {
     left: 12px;
     width: min(300px, calc(100vw - 24px));
     background: var(--panel-bg);
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
-    backdrop-filter: blur(8px);
+    border-radius: 4px;
     box-sizing: border-box;
 }
 
@@ -86,7 +84,7 @@ label {
     display: grid;
     gap: 4px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
 }
 
 .field {
@@ -117,13 +115,13 @@ select, input, button {
     font: inherit;
     color: var(--text);
     background: var(--control-bg);
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
+    border: 1px solid transparent;
+    border-radius: 3px;
     padding: 6px 8px;
 }
 
 select option {
-    background: #1b1e2b;
+    background: #2a2a2a;
 }
 
 button {
@@ -131,7 +129,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-    border-color: var(--accent);
+    background: #4a4a4a;
 }
 
 button:disabled {
@@ -158,37 +156,27 @@ button:disabled {
     grid-template-columns: 1fr 1fr;
 }
 
-button.primary {
-    border-color: rgba(248, 201, 95, 0.5);
-    background: rgba(248, 201, 95, 0.14);
-}
-
 #readout {
     display: flex;
     justify-content: space-between;
     gap: 10px;
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--muted);
 }
 
 #zoom {
     color: var(--text);
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-variant-numeric: tabular-nums;
 }
 
 #status {
     text-align: right;
 }
 
-details {
+#colors {
     border-top: 1px solid var(--panel-border);
-    padding-top: 8px;
-}
-
-details details {
-    border: 0;
-    padding: 0;
+    padding-top: 10px;
 }
 
 details details .section {
@@ -198,7 +186,7 @@ details details .section {
 summary {
     cursor: pointer;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
     user-select: none;
 }
 
@@ -315,12 +303,34 @@ input[type="color"] {
 
 .caption {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
 }
 
 #center {
     font: 12px ui-monospace, "SF Mono", Menlo, monospace;
     overflow-wrap: anywhere;
+}
+
+#help {
+    font-size: 13px;
+}
+
+#help dl {
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+    margin: 0;
+}
+
+#help dt {
+    color: var(--muted);
+}
+
+#help dd {
+    margin: 0;
+}
+
+.mouse {
+    display: grid;
 }
 
 .touch {
@@ -333,20 +343,20 @@ input[type="color"] {
     }
 
     .touch {
-        display: block;
+        display: grid;
     }
 }
 
 #zoom-limit {
     margin: 0;
-    color: var(--accent);
-    font-size: 12px;
+    color: var(--text);
+    font-size: 13px;
 }
 
 .hint {
     margin: 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
 }
 
 #julia {
@@ -355,8 +365,7 @@ input[type="color"] {
     bottom: 40px;
     width: min(220px, 34vw);
     margin: 0;
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
+    border-radius: 4px;
     overflow: hidden;
     background: #000;
     pointer-events: none;
@@ -405,5 +414,5 @@ button[aria-pressed="true"] {
     margin: 0;
     padding: 10px 12px;
     background: #5c1a1a;
-    border-radius: 8px;
+    border-radius: 4px;
 }

@@ -87,10 +87,10 @@ async function capGpu(route) {
     await route.fulfill({ contentType: 'text/javascript', body: worker + cap });
 }
 
-/** Waits for the render on screen to finish, returning its status line. */
+/** Waits for the render on screen to finish, returning its time in the settings. */
 export async function finished(page) {
-    await page.waitForFunction(() => / s on /.test(document.querySelector('#status').textContent));
-    return page.textContent('#status');
+    await page.waitForFunction(() => / s on /.test(document.querySelector('#render-time').textContent));
+    return page.textContent('#render-time');
 }
 
 /** The canvas as RGBA bytes. */

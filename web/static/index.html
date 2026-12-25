@@ -55,21 +55,37 @@
         </header>
         <div id="panel-body">
             <div id="help" hidden>
-                <p class="hint mouse">Click to zoom in, Shift+click or right-click to zoom out · Drag to pan, Shift+drag a box to zoom into it · Scroll to zoom · Arrows pan, + / − zoom, R resets, M finds a minibrot, J shows Julia sets, Space toggles auto zoom · While auto zooming, click to steer</p>
-                <p class="hint touch">Tap to zoom in · Drag to pan · Pinch to zoom · While auto zooming, tap to steer</p>
+                <dl class="mouse">
+                    <dt>Click</dt><dd>Zoom in</dd>
+                    <dt>Right-click</dt><dd>Zoom out</dd>
+                    <dt>Drag</dt><dd>Pan</dd>
+                    <dt>Shift + drag</dt><dd>Zoom into a box</dd>
+                    <dt>Scroll</dt><dd>Zoom</dd>
+                    <dt>Arrows, + and −</dt><dd>Pan and zoom</dd>
+                    <dt>R</dt><dd>Reset</dd>
+                    <dt>M</dt><dd>Find a minibrot</dd>
+                    <dt>J</dt><dd>Julia set</dd>
+                    <dt>Space</dt><dd>Auto zoom (click to steer)</dd>
+                </dl>
+                <dl class="touch">
+                    <dt>Tap</dt><dd>Zoom in</dd>
+                    <dt>Drag</dt><dd>Pan</dd>
+                    <dt>Pinch</dt><dd>Zoom</dd>
+                    <dt>Tap during auto zoom</dt><dd>Steer</dd>
+                </dl>
             </div>
             <select id="preset" aria-label="Location"></select>
             <div class="row even">
-                <button id="autozoom" class="primary" type="button" aria-pressed="false" title="Keep zooming into detail (Space); click the view to steer">▶ Auto zoom</button>
-                <button id="find-minibrot" type="button" title="Fly to the nearest small copy of the whole set (M)">Find a minibrot</button>
+                <button id="autozoom" type="button" aria-pressed="false" title="Space">Auto zoom</button>
+                <button id="find-minibrot" type="button" title="M: go to the nearest small copy of the set">Find a minibrot</button>
             </div>
             <div class="row even">
-                <button id="zoom-out" type="button" title="Zoom out 2× (−)">Zoom out</button>
-                <button id="reset" type="button" title="Back to the location (R)">Reset</button>
+                <button id="zoom-out" type="button" title="−">Zoom out</button>
+                <button id="reset" type="button" title="R">Reset</button>
             </div>
             <p id="readout"><span id="zoom"></span><span id="status"></span></p>
-            <p id="zoom-limit" hidden>This is the deepest supported zoom.</p>
-            <p class="hint" id="deep-hint" hidden>Deep views need more iterations: raise the limit if the image is mostly white.</p>
+            <p id="zoom-limit" hidden>Maximum zoom reached.</p>
+            <p class="hint" id="deep-hint" hidden>Mostly white? Raise max iterations in Settings.</p>
 
             <details id="colors" name="section">
                 <summary>Colors</summary>
@@ -78,15 +94,15 @@
                         <label for="palette">Palette</label>
                         <div class="row">
                             <select id="palette"></select>
-                            <button id="random-palette" type="button" title="Make up a new palette">Surprise me</button>
+                            <button id="random-palette" type="button">Random</button>
                         </div>
                     </div>
                     <label>Density
                         <input id="density" type="range" min="-4" max="4" step="0.05">
                     </label>
                     <div class="row">
-                        <button id="cycle" type="button" aria-pressed="false" title="Keep moving the colors along the palette">▶ Cycle colors</button>
-                        <select id="cycle-speed" aria-label="Cycling speed" title="Cycling speed">
+                        <button id="cycle" type="button" aria-pressed="false">Cycle colors</button>
+                        <select id="cycle-speed" aria-label="Cycling speed">
                             <option value="0.02">Slow</option>
                             <option value="0.06" selected>Normal</option>
                             <option value="0.2">Fast</option>
@@ -99,9 +115,9 @@
                                 <div id="gradient" role="group" aria-label="Palette colors"></div>
                                 <div class="row stop">
                                     <input id="stop-color" type="color" aria-label="Selected color">
-                                    <button id="remove-stop" type="button" title="Take the selected color out (Delete)">Remove color</button>
+                                    <button id="remove-stop" type="button" title="Delete">Remove color</button>
                                 </div>
-                                <p class="hint">Click the bar to add a color, drag a color to move it.</p>
+                                <p class="hint">Click to add a color, drag to move it.</p>
                             </div>
                             <label>Shift
                                 <input id="shift" type="range" min="0" max="1" step="0.001">
@@ -113,7 +129,7 @@
                         <div class="section">
                             <label>Shading
                                 <select id="shading">
-                                    <option value="normal">Lit</option>
+                                    <option value="normal">3D</option>
                                     <option value="flat">Flat</option>
                                 </select>
                             </label>
@@ -124,11 +140,11 @@
                                 <input id="light-strength" type="range" min="0" max="1" step="0.01">
                             </label>
                             <div class="row stop">
-                                <label for="interior">Inside the set</label>
+                                <label for="interior">Interior</label>
                                 <input id="interior" type="color">
                             </div>
                             <div class="row stop">
-                                <label title="Fades points near the set into a color, which draws its thinnest filaments as smooth lines">Outline
+                                <label>Outline
                                     <input id="outline" type="range" min="0" max="2.4" step="0.02">
                                 </label>
                                 <input id="outline-color" type="color" aria-label="Outline color">
@@ -143,16 +159,16 @@
                 <summary>Save and share</summary>
                 <div class="section">
                     <div class="row even">
-                        <button id="save-place" type="button" title="Keep this view and its colors in this browser">Save this place</button>
-                        <button id="copy-link" type="button" title="Copy a link to this view in these colors">Copy link</button>
+                        <button id="save-place" type="button" title="Saved in this browser only">Save place</button>
+                        <button id="copy-link" type="button">Copy link</button>
                     </div>
-                    <p class="hint" id="places-full" hidden>This browser has no room for that. Remove a place first.</p>
+                    <p class="hint" id="places-full" hidden>Storage is full. Remove a place first.</p>
                     <ul id="places-list" hidden></ul>
                     <div class="field">
                         <label for="export-scale">Image</label>
                         <div class="row">
-                            <select id="export-scale" title="Size of the saved image"></select>
-                            <button id="download" type="button" title="Render the view at this size and save it as PNG">Save image</button>
+                            <select id="export-scale" aria-label="Size of the image"></select>
+                            <button id="download" type="button">Save image</button>
                         </div>
                     </div>
                     <div class="field">
@@ -161,7 +177,7 @@
                             <select id="video-size" aria-label="Size of the video">
                                 <option value="1280x720">720p</option>
                                 <option value="1920x1080" selected>1080p</option>
-                                <option value="1080x1920">Upright</option>
+                                <option value="1080x1920">Portrait</option>
                             </select>
                             <select id="video-seconds" aria-label="Length of the video">
                                 <option value="10">10 s</option>
@@ -169,7 +185,7 @@
                                 <option value="40">40 s</option>
                                 <option value="60">60 s</option>
                             </select>
-                            <button id="make-video" type="button" title="Save a video that zooms from the whole set into this view">Make video</button>
+                            <button id="make-video" type="button" title="Zooms from the whole set to this view">Make video</button>
                         </div>
                         <p class="hint" id="video-hint"></p>
                     </div>
@@ -179,7 +195,7 @@
             <details id="settings" name="section">
                 <summary>Settings</summary>
                 <div class="section">
-                    <label class="checkbox" title="Show the Julia set of the point under the pointer (J)"><input id="toggle-julia" type="checkbox"> Julia set under the pointer</label>
+                    <label class="checkbox" title="J"><input id="toggle-julia" type="checkbox"> Show Julia set at the pointer</label>
                     <label>Zoom speed
                         <select id="zoom-speed">
                             <option value="0.35">Slow</option>
@@ -210,18 +226,22 @@
                     <div class="field">
                         <label for="antialias">Anti-aliasing</label>
                         <div class="with-checkbox">
-                            <select id="antialias" title="Average several points per pixel to smooth out grain in detailed areas">
+                            <select id="antialias">
                                 <option value="auto" selected>Auto</option>
                                 <option value="1">Off</option>
                                 <option value="2">2×2 samples</option>
                                 <option value="3">3×3 samples</option>
                             </select>
-                            <label class="checkbox" title="Keep adding points to detailed areas while the view is still"><input id="refine-idle" type="checkbox" checked> Keep refining</label>
+                            <label class="checkbox" title="Keep smoothing while the view is still"><input id="refine-idle" type="checkbox" checked> Keep refining</label>
                         </div>
                     </div>
                     <div class="field">
                         <span class="caption">Center</span>
                         <span id="center"></span>
+                    </div>
+                    <div class="field">
+                        <span class="caption">Last render</span>
+                        <span id="render-time"></span>
                     </div>
                 </div>
             </details>
@@ -230,11 +250,11 @@
 
     <figure id="julia" hidden>
         <canvas aria-label="Julia set of the point under the pointer"></canvas>
-        <figcaption>Julia set here</figcaption>
+        <figcaption>Julia set</figcaption>
     </figure>
 
     <div class="links">
-        <a href="https://github.com/mtraverso3/mandelbrot" target="_blank" rel="noopener">Source Code</a>
+        <a href="https://github.com/mtraverso3/mandelbrot" target="_blank" rel="noopener">Source</a>
         <a href="https://mtraverso.net" target="_blank" rel="noopener">mtraverso.net</a>
     </div>
 
