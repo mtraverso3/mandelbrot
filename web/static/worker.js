@@ -2,6 +2,11 @@ import init, { autoIterations, lastBands, renderPixels, renderRows } from './man
 
 const ready = init();
 
+// Rejections alone never reach the page's `onerror`
+self.onunhandledrejection = ({ reason }) => {
+    throw reason;
+};
+
 self.onmessage = async ({ data: task }) => {
     await ready;
     if (task.kind === 'iterations') {

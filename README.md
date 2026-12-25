@@ -60,7 +60,7 @@ click, scroll, drag or pinch, supersampled anti-aliasing, an infinite auto zoom,
 downloads.
 
 To run it locally, see [`web/build.sh`](web/build.sh), then serve `dist/` with any static file
-server. Merges to `master` deploy automatically, and each pull request gets a preview URL.
+server. To test a build in Chromium, run `npm ci && npm test` in `web/tests`. Merges to `master` deploy automatically, and each pull request gets a preview URL.
 
 ## Benchmarks
 ```bash

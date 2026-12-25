@@ -92,6 +92,7 @@ function startGpu() {
             if (message?.kind === 'ready') {
                 Object.assign(gpu, { worker, adapter: message.adapter, ready: true });
                 worker.onmessage = ({ data }) => onGpuMessage(data);
+                worker.onerror = (event) => onGpuMessage({ kind: 'failed', generation, reason: event.message });
             } else {
                 if (message?.reason) console.warn(`WebGPU unavailable: ${message.reason}`);
                 worker.terminate();
@@ -117,16 +118,19 @@ function onGpuMessage(message) {
     } else if (message.kind === 'iterations') {
         onIterations(message.iterations);
     } else if (message.kind === 'failed') {
-        console.warn(`GPU render failed, switching to the CPU: ${message.reason}`);
-        gpu.ready = false;
-        updateControls();
+        console.warn(`GPU render failed, using the CPU: ${message.reason}`);
+        if (!message.tooLarge) {
+            gpu.ready = false;
+            updateControls();
+        }
+        const done = job?.elapsed !== undefined && (!job.refine || job.refine.finished);
+        if (!job || done) return;
+        job.onGpu = false;
         if (job.choosing) {
             chooseIterations();
         } else if (job.refine) {
-            job.onGpu = false;
             dispatchRefine();
         } else {
-            job.onGpu = false;
             dispatchJob();
         }
     }
@@ -192,7 +196,7 @@ function withIterations(view, width, height, then) {
 function chooseIterations() {
     const { view, width, height } = job;
     const task = { generation, kind: 'iterations', view, width, height };
-    if (usesGpu()) {
+    if (job.onGpu) {
         gpu.worker.postMessage(task);
     } else {
         queue = [task];

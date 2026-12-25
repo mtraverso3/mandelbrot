@@ -47,6 +47,9 @@ pub enum GpuError {
     Device(wgpu::RequestDeviceError),
     Poll(wgpu::PollError),
     Readback(wgpu::BufferAsyncError),
+    /// The view's tables need this many bytes in one buffer, more than the GPU allows.
+    TooLarge(u64),
+    OutOfMemory,
 }
 
 impl fmt::Display for GpuError {
@@ -56,6 +59,8 @@ impl fmt::Display for GpuError {
             Self::Device(e) => write!(f, "could not open the GPU: {e}"),
             Self::Poll(e) => write!(f, "GPU render failed: {e}"),
             Self::Readback(e) => write!(f, "could not read the GPU render back: {e}"),
+            Self::TooLarge(size) => write!(f, "the view needs a GPU buffer of {size} bytes"),
+            Self::OutOfMemory => f.write_str("the GPU ran out of memory"),
         }
     }
 }
@@ -131,8 +136,18 @@ impl GpuRenderer {
             })
             .await
             .map_err(GpuError::Adapter)?;
+        // Tables for high iteration limits outgrow the default buffer sizes
+        let supported = adapter.limits();
+        let required_limits = wgpu::Limits {
+            max_buffer_size: supported.max_buffer_size,
+            max_storage_buffer_binding_size: supported.max_storage_buffer_binding_size,
+            ..Default::default()
+        };
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits,
+                ..Default::default()
+            })
             .await
             .map_err(GpuError::Device)?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -330,7 +345,8 @@ impl GpuRenderer {
             return Ok(true);
         }
         let variant = Variant::new(renderer);
-        let (iterate, buffers, mut params) = self.prepare(renderer, variant, CHUNKING, capacity);
+        let (iterate, buffers, mut params) =
+            self.prepare(renderer, variant, CHUNKING, capacity).await?;
         params.use_points = 1;
         params.width = POINT_ROW as u32;
         let mut points = points;
@@ -379,8 +395,9 @@ impl GpuRenderer {
             return Ok(true);
         }
         let band_rows = (chunking.band_pixels / width).clamp(1, height);
-        let (iterate, buffers, mut params) =
-            self.prepare(renderer, variant, chunking, band_rows * width);
+        let (iterate, buffers, mut params) = self
+            .prepare(renderer, variant, chunking, band_rows * width)
+            .await?;
 
         for first_row in (0..height).step_by(band_rows) {
             params.first_row = first_row as u32;
@@ -397,13 +414,13 @@ impl GpuRenderer {
         Ok(true)
     }
 
-    fn prepare(
+    async fn prepare(
         &self,
         renderer: &Renderer,
         variant: Variant,
         chunking: Chunking,
         pixels: usize,
-    ) -> (&wgpu::ComputePipeline, Buffers, Params) {
+    ) -> Result<(&wgpu::ComputePipeline, Buffers, Params), GpuError> {
         let view = renderer.view();
         let opts = renderer.options();
         let orbit = match renderer.reference_orbit() {
@@ -414,9 +431,13 @@ impl GpuRenderer {
                 opts.height as f64 / opts.width as f64,
             )),
         };
-        let buffers = Buffers::new(self, &orbit, pixels);
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let buffers = Buffers::new(self, &orbit, variant.skip, pixels)?;
+        if scope.pop().await.is_some() {
+            return Err(GpuError::OutOfMemory);
+        }
         let params = Params::new(renderer, &orbit, chunking.slice_steps);
-        (self.iterate_pipeline(variant), buffers, params)
+        Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
     async fn band(

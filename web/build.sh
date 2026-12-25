@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT=dist
-WASM=target/wasm32-unknown-unknown/wasm-release/mandelbrot_web.wasm
+WASM=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/mandelbrot_web.wasm
 # Cloudflare Workers static assets are capped at 25 MiB per file
 MAX_BYTES=$((25 * 1024 * 1024))
 

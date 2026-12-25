@@ -52,6 +52,6 @@ self.onmessage = async ({ data: job }) => {
             if (!finished) return;
         }
     } catch (error) {
-        self.postMessage({ kind: 'failed', generation, reason: error.message ?? String(error) });
+        self.postMessage({ kind: 'failed', generation, tooLarge: error.name === 'TooLarge', reason: error.message ?? String(error) });
     }
 };
