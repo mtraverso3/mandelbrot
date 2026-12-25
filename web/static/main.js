@@ -8,6 +8,7 @@ const DRAG_THRESHOLD = 5;
 const CLICK_ZOOM = 2;
 const WHEEL_ZOOM_PER_PIXEL = 1.0025;
 const WHEEL_SETTLE_MS = 150;
+const URL_INTERVAL_MS = 500;
 const MAX_ITERATIONS = 10000000;
 const DEFAULT_ITERATIONS = 1500;
 const DEEP_ZOOM = 1e10;
@@ -680,11 +681,19 @@ function hash() {
     });
 }
 
+let urlTimer = null;
+
+// Movement updates the URL again and again, and Safari throws past 100 updates in 30 seconds
 function writeUrl(push) {
     if (push) {
+        clearTimeout(urlTimer);
+        urlTimer = null;
         history.pushState(null, '', hash());
     } else {
-        history.replaceState(null, '', hash());
+        urlTimer ??= setTimeout(() => {
+            urlTimer = null;
+            history.replaceState(null, '', hash());
+        }, URL_INTERVAL_MS);
     }
     updateControls();
 }
@@ -704,6 +713,8 @@ function navigate(view, { push = true } = {}) {
 }
 
 window.addEventListener('popstate', () => {
+    clearTimeout(urlTimer);
+    urlTimer = null;
     stopAutoZoom();
     const from = state.view;
     Object.assign(state, readHash());

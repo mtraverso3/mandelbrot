@@ -12,6 +12,8 @@ WASM=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/mandelbrot_
 # Cloudflare Workers static assets are capped at 25 MiB per file
 MAX_BYTES=$((25 * 1024 * 1024))
 
+# Every browser has had SIMD since Safari 16.4
+export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128"
 cargo build -p mandelbrot-web --profile wasm-release --target wasm32-unknown-unknown
 
 rm -rf "$OUT"
@@ -24,7 +26,7 @@ if command -v wasm-opt >/dev/null; then
         --enable-bulk-memory --enable-bulk-memory-opt \
         --enable-reference-types --enable-call-indirect-overlong \
         --enable-multivalue --enable-mutable-globals \
-        --enable-nontrapping-float-to-int --enable-sign-ext \
+        --enable-simd --enable-nontrapping-float-to-int --enable-sign-ext \
         "$OUT/mandelbrot_web_bg.wasm" -o "$OUT/mandelbrot_web_bg.wasm"
 else
     echo "warning: wasm-opt not found, skipping optimization" >&2
