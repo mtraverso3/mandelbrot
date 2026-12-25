@@ -4,14 +4,18 @@ import { offsetFromCenter, pixelSize, zoomAt, zoomToRect } from './view.js';
 export const CLICK_ZOOM = 2;
 const DRAG_THRESHOLD = 5;
 const WHEEL_ZOOM_PER_PIXEL = 1.0025;
-const WHEEL_SETTLE_MS = 150;
+// Wheel events further apart are separate zooms in the browser history
+const WHEEL_GAP_MS = 150;
 const KEY_PAN_FRACTION = 0.1;
+// Held keys repeat some 30 times a second, so each repeat moves less than the first press
+const HELD_PAN_FRACTION = 0.03;
+const HELD_ZOOM = 2 ** (1 / 8);
 
 /**
  * Moves the view with the mouse, fingers and keyboard on `canvas`. `host` connects them to the
- * page: `view()`, `navigate(view, { push })`, `goToPreset()`, `autoZoom`, a `createAutoZoom`,
- * and `toggleAutoZoom()`; and for moving many times before rendering, `stopRendering()`,
- * `showView(view)`, `writeUrl(push)` and `render()`.
+ * page: `view()`, `navigate(view)`, `goToPreset()`, `autoZoom`, a `createAutoZoom`,
+ * and `toggleAutoZoom()`; and for moving many times in a row, `move(view, { push, glide })`
+ * and `writeUrl(push)`.
  */
 export function setupInput(canvas, host) {
     setupPointer(canvas, host);
@@ -114,18 +118,15 @@ function setupPointer(canvas, host) {
         const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
         const { px, py } = clientToCanvas(canvas, event.clientX, event.clientY);
         const view = zoomAt(host.view(), canvas, px, py, WHEEL_ZOOM_PER_PIXEL ** -pixels);
-        host.stopRendering();
-        host.showView(view);
-        host.writeUrl(wheelTimer === null);
+        host.move(view, { push: wheelTimer === null, glide: true });
         clearTimeout(wheelTimer);
         wheelTimer = setTimeout(() => {
             wheelTimer = null;
-            host.render();
-        }, WHEEL_SETTLE_MS);
+        }, WHEEL_GAP_MS);
     }, { passive: false });
 }
 
-// One finger pans and two pinch; the view follows the fingers and renders once they lift
+// One finger pans and two pinch; the view follows the fingers
 function setupTouch(canvas, host) {
     const touches = new Map();
     let gesture = null;
@@ -161,7 +162,6 @@ function setupTouch(canvas, host) {
         if (!gesture.moved && Math.hypot(now.x - start.x, now.y - start.y) < DRAG_THRESHOLD && ids.length === 1) {
             return;
         }
-        if (!gesture.moved) host.stopRendering();
         gesture.moved = true;
 
         let view = gesture.view;
@@ -173,7 +173,7 @@ function setupTouch(canvas, host) {
         }
         const size = pixelSize(view, canvas);
         const [x, y] = pan(view.x, view.y, view.zoom, (start.x - now.x) * size, (start.y - now.y) * size);
-        host.showView({ x, y, zoom: view.zoom });
+        host.move({ x, y, zoom: view.zoom });
     });
 
     const lift = (event) => {
@@ -184,7 +184,6 @@ function setupTouch(canvas, host) {
         }
         if (gesture.moved) {
             host.writeUrl(true);
-            host.render();
         } else if (event.type === 'pointerup') {
             const point = gesture.start.get(event.pointerId);
             if (host.autoZoom.active) {
@@ -203,17 +202,19 @@ function setupKeyboard(canvas, host) {
     window.addEventListener('keydown', (event) => {
         if (event.target.closest('input, select, textarea, button') || event.ctrlKey || event.metaKey || event.altKey) return;
         const { width, height } = canvas;
-        const push = !event.repeat;
+        const panFraction = event.repeat ? HELD_PAN_FRACTION : KEY_PAN_FRACTION;
+        const zoom = event.repeat ? HELD_ZOOM : CLICK_ZOOM;
+        const go = (view) => (event.repeat ? host.move(view, { glide: true }) : host.navigate(view));
         if (pans[event.key]) {
             const [sx, sy] = pans[event.key];
             const view = host.view();
             const size = pixelSize(view, canvas);
-            const [x, y] = pan(view.x, view.y, view.zoom, sx * width * KEY_PAN_FRACTION * size, sy * height * KEY_PAN_FRACTION * size);
-            host.navigate({ x, y, zoom: view.zoom }, { push });
+            const [x, y] = pan(view.x, view.y, view.zoom, sx * width * panFraction * size, sy * height * panFraction * size);
+            go({ x, y, zoom: view.zoom });
         } else if (event.key === '+' || event.key === '=') {
-            host.navigate(zoomAt(host.view(), canvas, width / 2, height / 2, CLICK_ZOOM), { push });
+            go(zoomAt(host.view(), canvas, width / 2, height / 2, zoom));
         } else if (event.key === '-' || event.key === '_') {
-            host.navigate(zoomAt(host.view(), canvas, width / 2, height / 2, 1 / CLICK_ZOOM), { push });
+            go(zoomAt(host.view(), canvas, width / 2, height / 2, 1 / zoom));
         } else if (event.key === 'r' || event.key === 'R') {
             host.goToPreset();
         } else if (event.key === ' ') {

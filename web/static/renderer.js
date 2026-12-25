@@ -267,7 +267,7 @@ export function createRenderer(state, screen, host) {
             const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width);
             ctx.putImageData(image, 0, firstRow);
         }
-        screen.keep(view);
+        screen.keep(view, bands);
         smooth('full', bands);
         reportProgress();
         return true;
@@ -285,7 +285,7 @@ export function createRenderer(state, screen, host) {
         startJob({ exporting: true, target, interrupted }, [{ pass: 'export', width, height }]);
     }
 
-    // Renders `view` off screen for the automatic zoom, resolving to the finished keyframe
+    // Renders `view` off screen for a view on the move, resolving to the finished keyframe
     function renderKeyframe(view, width, height, chooseIterations) {
         return new Promise((resolve) => {
             stopRendering();
@@ -370,7 +370,7 @@ export function createRenderer(state, screen, host) {
         }
         if (job.rows === job.height) {
             if (pass === 'full') {
-                screen.keep(state.view);
+                screen.keep(state.view, bands);
                 lastRenderSeconds = (performance.now() - job.started) / 1000;
                 escapes = { job, bands, normals: state.shading === 'normal', rows: job.escapes };
                 // Only late previews need these
@@ -399,9 +399,9 @@ export function createRenderer(state, screen, host) {
 
     function finishPass(pass) {
         job.elapsed = performance.now() - job.started;
-        if (pass === 'full' && job.refine) screen.keep(state.view);
+        if (pass === 'full' && job.refine) screen.keep(state.view, job.refine.bands);
         if (pass === 'export') finishExport();
-        if (pass === 'keyframe') job.resolve({ canvas: job.target, view: job.view });
+        if (pass === 'keyframe') job.resolve({ canvas: job.target, view: job.view, bands: state.bands });
     }
 
     function startRefine(pass, bands, samples) {
@@ -492,7 +492,7 @@ export function createRenderer(state, screen, host) {
         if (refine.round === 0) {
             finishPass(refine.pass);
         } else {
-            screen.keep(state.view);
+            screen.keep(state.view, refine.bands);
         }
         const more = refine.pass === 'full' && host.refineIdle()
             && refine.round + 1 < MAX_REFINE_ROUNDS && refine.unsettled.length;

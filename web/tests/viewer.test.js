@@ -84,6 +84,29 @@ for (const gpu of [false, true]) {
             assert.ok(Math.abs(zoom - 1.0025 ** 300) < 1e-6, `zoom ${zoom}`);
         });
 
+        // Without waiting for the wheel to rest, as only new frames cover what zooming out uncovers
+        test('renders while the view moves', async () => {
+            const page = await viewer.open('#p=seahorse-spiral');
+            const uncovered = await page.evaluate(async () => {
+                const canvas = document.querySelector('#view');
+                const context = canvas.getContext('2d');
+                const black = () => context.getImageData(0, 0, canvas.width, 1).data
+                    .every((value, i) => i % 4 === 3 || value === 0);
+                const init = { deltaY: 10, clientX: 120, clientY: 80, cancelable: true };
+                let count = 0;
+                const start = performance.now();
+                while (performance.now() - start < 1500) {
+                    canvas.dispatchEvent(new WheelEvent('wheel', init));
+                    await new Promise(requestAnimationFrame);
+                    if (performance.now() - start > 750 && black()) count++;
+                }
+                return count;
+            });
+            assert.equal(uncovered, 0, 'frames that left the top row black');
+            await finished(page);
+            await assertDraws(page);
+        });
+
         test('zooms and pans', async () => {
             const page = await viewer.open('#p=seahorse-spiral');
             const start = await pixels(page);
