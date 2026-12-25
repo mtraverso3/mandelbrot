@@ -8,7 +8,9 @@ mod recolor;
 mod render;
 mod resample;
 
-pub use color::{Light, MAX_STOPS, Palette, ParsePaletteError, ShaderColors, Stop, parse_color};
+pub use color::{
+    Light, MAX_STOPS, Outline, Palette, ParsePaletteError, ShaderColors, Stop, parse_color,
+};
 pub use coordinate::{Coordinate, ParseCoordinateError};
 #[cfg(all(feature = "gpu", target_arch = "wasm32"))]
 pub use gpu::GpuCanvas;

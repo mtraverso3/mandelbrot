@@ -14,6 +14,7 @@ const chosenSpeed = () => Number($('cycle-speed').value);
 
 export function updateColorControls(colors) {
     const { palette, shading, lightAngle, lightStrength, interior, density, shift, cycling } = colors;
+    const { outline, outlineColor } = colors;
     if (!isBuiltIn(palette)) custom = palette;
     $('palette').options[$('palette').length - 1].disabled = !custom;
     $('palette').value = isBuiltIn(palette) ? palette : 'custom';
@@ -32,6 +33,8 @@ export function updateColorControls(colors) {
     $('light-strength').value = lightStrength;
     for (const id of ['light-angle', 'light-strength']) $(id).disabled = shading === 'flat';
     $('interior').value = `#${interior}`;
+    $('outline').value = Math.sqrt(outline);
+    $('outline-color').value = `#${outlineColor}`;
 }
 
 export function showShift(shift) {
@@ -80,6 +83,9 @@ export function setupColorControls(host) {
     onInput('light-angle', (value, live) => host.setColors({ lightAngle: Number(value) }, live));
     onInput('light-strength', (value, live) => host.setColors({ lightStrength: Number(value) }, live));
     onInput('interior', (value, live) => host.setColors({ interior: value.slice(1) }, live));
+    // Squared, for finer control of thin ones
+    onInput('outline', (value, live) => host.setColors({ outline: Number((value ** 2).toFixed(3)) }, live));
+    onInput('outline-color', (value, live) => host.setColors({ outlineColor: value.slice(1) }, live));
     $('shading').addEventListener('change', () => host.setColors({ shading: $('shading').value }));
 
     const cycle = $('cycle');

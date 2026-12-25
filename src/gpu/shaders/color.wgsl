@@ -7,8 +7,11 @@ const LIGHT_HEIGHT: f32 = 1.0;
 const PACKED_INTERIOR: vec2<u32> = vec2(0xffffffffu);
 const COUNT_BIAS: i32 = 16;
 const MAX_COUNT: i32 = 0xfffffe;
-const COUNT_UNIT: f32 = 16777216.0;
-const QUARTER: f32 = 16384.0;
+const COUNT_UNIT: f32 = 65536.0;
+const QUARTER: f32 = 1024.0;
+const OCTAVE: f32 = 256.0;
+const PIXEL_CODE: f32 = 2048.0;
+const MAX_CODE: f32 = 4095.0;
 
 @compute @workgroup_size(8, 8)
 fn color(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -29,7 +32,11 @@ fn color(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var rgb = palette(palette_position(sample));
     if params.normal_shading != 0u {
-        rgb = shade(rgb, sample.normal);
+        rgb = shade(rgb, normalize(sample.outward));
+    }
+    if params.outline.w > 0.0 {
+        let t = smoothstep(0.0, params.outline.w, length(sample.outward));
+        rgb = floor(params.outline.rgb + (rgb - params.outline.rgb) * t);
     }
     pixels[index] = rgba(rgb);
 }
@@ -53,15 +60,17 @@ fn pack_escape(sample: Sample) -> vec2<u32> {
     let below = -escape_fraction(sample);
     let whole = min(i32(sample.iterations), MAX_COUNT) + 1 + COUNT_BIAS + i32(floor(below));
     let count = u32(clamp(whole, 0, MAX_COUNT));
-    let fraction = min(u32((below - floor(below)) * COUNT_UNIT), 0xffffffu);
-    let direction = pack_direction(sample.normal);
-    return vec2((fraction << 16u) | direction, (count << 8u) | (fraction >> 16u));
+    let fraction = min(u32((below - floor(below)) * COUNT_UNIT), 0xffffu);
+    let distance = round(log2(length(sample.outward)) * OCTAVE + PIXEL_CODE);
+    let code = u32(clamp(distance, 0.0, MAX_CODE));
+    let direction = pack_direction(sample.outward);
+    return vec2((fraction << 24u) | (code << 12u) | direction, (count << 8u) | (fraction >> 8u));
 }
 
 fn pack_direction(normal: vec2<f32>) -> u32 {
     let along = normal.y / (abs(normal.x) + abs(normal.y));
     let turn = select(along, 2.0 - along, normal.x < 0.0);
-    return u32(i32(round(turn * QUARTER))) & 0xffffu;
+    return u32(i32(round(turn * QUARTER))) & 0xfffu;
 }
 
 /// Smooth iterations / band scale + phase, reduced modulo the cycle.

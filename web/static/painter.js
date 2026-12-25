@@ -18,20 +18,23 @@ precision highp usampler2D;
 const float CYCLE = 16.0;
 const uint BLOCK_BITS = 12u;
 const float COUNT_BIAS = 16.0;
-const float COUNT_UNIT = 16777216.0;
-const float QUARTER = 16384.0;
+const float COUNT_UNIT = 65536.0;
+const float QUARTER = 1024.0;
+const float OCTAVE = 256.0;
+const float PIXEL_CODE = 2048.0;
 const float LIGHT_HEIGHT = 1.0;
 // Bands: 1 / scale, cycle, phase and the number of stops. Light: direction, ambient and boost.
-const int BANDS = 0, LIGHT = 1, INTERIOR = 2, PALETTE = 3;
+// Outline: color and reach in pixels.
+const int BANDS = 0, LIGHT = 1, INTERIOR = 2, OUTLINE = 3, PALETTE = 4;
 
 uniform usampler2D escapes;
-uniform vec4 colors[35];
+uniform vec4 colors[36];
 uniform bool shaded;
 uniform int height;
 out vec4 color;
 
 vec2 direction(uint bits) {
-    float turn = float(int(bits << 16u) >> 16) / QUARTER;
+    float turn = float(int(bits << 20u) >> 20) / QUARTER;
     float y = min(abs(turn), 2.0 - abs(turn));
     return normalize(vec2(1.0 - abs(turn), turn < 0.0 ? -y : y));
 }
@@ -53,15 +56,20 @@ void main() {
     vec3 rgb = colors[INTERIOR].rgb;
     if (escape != uvec2(0xffffffffu)) {
         uint count = escape.y >> 8u;
-        float fraction = float(((escape.y & 0xffu) << 16u) | (escape.x >> 16u)) / COUNT_UNIT;
+        float fraction = float(((escape.y & 0xffu) << 8u) | (escape.x >> 24u)) / COUNT_UNIT;
         float rest = float(count & ((1u << BLOCK_BITS) - 1u)) - COUNT_BIAS + fraction;
         vec4 bands = colors[BANDS];
         float position = float(count >> BLOCK_BITS) * bands.y + rest * bands.x + bands.z;
         rgb = palette(position - CYCLE * floor(position / CYCLE));
         if (shaded) {
             vec4 light = colors[LIGHT];
-            float facing = (dot(direction(escape.x & 0xffffu), light.xy) + LIGHT_HEIGHT) / (1.0 + LIGHT_HEIGHT);
+            float facing = (dot(direction(escape.x & 0xfffu), light.xy) + LIGHT_HEIGHT) / (1.0 + LIGHT_HEIGHT);
             rgb = min(floor(rgb * clamp(facing * (1.0 - light.z) + light.z, 0.0, 1.0) * light.w), 255.0);
+        }
+        vec4 outline = colors[OUTLINE];
+        if (outline.w > 0.0) {
+            float away = exp2((float((escape.x >> 12u) & 0xfffu) - PIXEL_CODE) / OCTAVE);
+            rgb = floor(outline.rgb + (rgb - outline.rgb) * smoothstep(0.0, outline.w, away));
         }
     }
     color = vec4(rgb / 255.0, 1.0);
@@ -131,7 +139,7 @@ export function createPainter() {
     function paint({ escapes, width, height }, bands, colors) {
         if (!gl && !failed) start();
         if (!gl || (loaded !== escapes && !load(escapes, width, height))) return null;
-        gl.uniform4fv(uniforms.colors, toColoring(colors).uniforms(bands[0], bands[1]));
+        gl.uniform4fv(uniforms.colors, toColoring(colors).uniforms(width, bands[0], bands[1]));
         gl.uniform1i(uniforms.shaded, colors.shading === 'normal' ? 1 : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return gl.isContextLost() ? null : canvas;

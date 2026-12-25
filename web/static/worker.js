@@ -1,4 +1,4 @@
-import { toColoring } from './colors.js';
+import { toColoring, tracksDerivative } from './colors.js';
 import init, { lastOrbit, recolor, renderEscapes, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
 
 const ready = init();
@@ -37,11 +37,11 @@ self.onmessage = async ({ data: task }) => {
     if (task.pass === 'full') {
         const escapes = renderEscapes(
             view.x, view.y, view.zoom,
-            width, height, iterations, colors.shading === 'normal',
+            width, height, iterations, tracksDerivative(colors),
             task.firstColumn, task.firstRow, task.columnCount, task.rowCount,
             bands[0], bands[1],
         );
-        const pixels = recolor(escapes, toColoring(colors), bands[0], bands[1]);
+        const pixels = recolor(escapes, width, toColoring(colors), bands[0], bands[1]);
         self.postMessage({ ...task, pixels, escapes }, [pixels.buffer, escapes.buffer]);
         return;
     }

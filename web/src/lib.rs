@@ -3,7 +3,7 @@ mod gpu;
 mod supersample;
 
 use mandelbrot::{
-    ColorBands, Coordinate, Light, MAX_STOPS, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit,
+    ColorBands, Coordinate, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette, ReferenceOrbit,
     RenderOptions, Renderer, Shading, Viewport, parse_color,
 };
 use std::cell::RefCell;
@@ -39,6 +39,7 @@ pub struct Coloring(RenderOptions);
 impl Coloring {
     /// `palette` and `interior` are as in [`Palette`] and [`parse_color`]. What they do not allow
     /// is left at its default.
+    #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(constructor)]
     pub fn new(
         palette: &str,
@@ -48,6 +49,8 @@ impl Coloring {
         light_strength: f64,
         density: f64,
         shift: f64,
+        outline: f64,
+        outline_color: &str,
     ) -> Self {
         let default = RenderOptions::default();
         Self(RenderOptions {
@@ -64,16 +67,21 @@ impl Coloring {
             },
             density,
             shift,
+            outline: Outline {
+                width: outline,
+                color: parse_color(outline_color).unwrap_or(default.outline.color),
+            },
             ..default
         })
     }
 
-    /// The uniforms of the shader in `painter.js`, in its order.
-    pub fn uniforms(self, band_scale: f64, band_phase: f64) -> Vec<f32> {
-        let colors = self.0.shader_colors(ColorBands {
+    /// The uniforms of the shader in `painter.js`, in its order, for a picture `width` pixels wide.
+    pub fn uniforms(self, width: u32, band_scale: f64, band_phase: f64) -> Vec<f32> {
+        let bands = ColorBands {
             scale: band_scale,
             phase: band_phase,
-        });
+        };
+        let colors = self.0.shader_colors(bands, width as f64);
         let mut values = vec![
             colors.inv_band_scale,
             colors.band_cycle,
@@ -85,6 +93,7 @@ impl Coloring {
             colors.light_boost,
         ];
         values.extend(colors.interior);
+        values.extend(colors.outline);
         values.extend(colors.palette.as_flattened());
         values
     }
@@ -230,7 +239,8 @@ pub fn render_rows_rgba(
     })
 }
 
-/// The packed escapes of part of the picture, for `recolor`.
+/// The packed escapes of part of the picture, for `recolor`, which needs those that track the
+/// derivative for normal shading and outlines.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderEscapes)]
 pub fn render_escapes(
@@ -240,7 +250,7 @@ pub fn render_escapes(
     width: u32,
     height: u32,
     max_iterations: u32,
-    normal_shading: bool,
+    track_derivative: bool,
     first_column: u32,
     first_row: u32,
     column_count: u32,
@@ -249,7 +259,7 @@ pub fn render_escapes(
     band_phase: f64,
 ) -> Result<Vec<u32>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
-    let shading = if normal_shading {
+    let shading = if track_derivative {
         Shading::Normal
     } else {
         Shading::Flat
@@ -276,15 +286,22 @@ pub fn render_escapes(
     })
 }
 
-/// Colors escapes from `renderEscapes` as RGBA. Normal shading needs them rendered with it.
+/// Colors escapes from `renderEscapes`, of a picture `width` pixels wide, as RGBA.
 #[wasm_bindgen]
-pub fn recolor(escapes: &[u32], coloring: Coloring, band_scale: f64, band_phase: f64) -> Vec<u8> {
+pub fn recolor(
+    escapes: &[u32],
+    width: u32,
+    coloring: Coloring,
+    band_scale: f64,
+    band_phase: f64,
+) -> Vec<u8> {
     let bands = ColorBands {
         scale: band_scale,
         phase: band_phase,
     };
     let (escapes, _) = escapes.as_chunks();
-    mandelbrot::recolor(escapes, bands, &coloring.0)
+    let opts = options(width, 0, 0, coloring.0);
+    mandelbrot::recolor(escapes, bands, &opts)
 }
 
 #[allow(clippy::too_many_arguments)]

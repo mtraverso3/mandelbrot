@@ -1,5 +1,5 @@
 use crate::Coordinate;
-use crate::color::{self, CYCLE, Light, Palette, Shader};
+use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
 use crate::perturbation::{Contraction, ReferenceOrbit};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use image::{Rgb, RgbImage};
@@ -68,9 +68,15 @@ pub struct RenderOptions {
     pub density: f64,
     /// How far the colors are moved along the palette, in cycles.
     pub shift: f64,
+    pub outline: Outline,
 }
 
 impl RenderOptions {
+    /// Whether the colors depend on the direction of the set or the distance to it.
+    pub(crate) fn tracks_derivative(&self) -> bool {
+        self.shading == Shading::Normal || self.outline.width > 0.0
+    }
+
     /// The bands to draw a view with whose bands are `bands`.
     pub(crate) fn drawn_bands(&self, bands: ColorBands) -> ColorBands {
         ColorBands {
@@ -92,6 +98,7 @@ impl Default for RenderOptions {
             light: Light::default(),
             density: 1.0,
             shift: 0.0,
+            outline: Outline::default(),
         }
     }
 }
@@ -444,6 +451,12 @@ impl Renderer {
         self.frame.bands
     }
 
+    #[cfg(feature = "gpu")]
+    pub(crate) fn shader_colors(&self) -> color::ShaderColors {
+        self.opts
+            .shader_colors(self.frame.bands, self.frame.image_width)
+    }
+
     pub fn reference_orbit(&self) -> Option<&Arc<ReferenceOrbit>> {
         self.orbit.as_ref()
     }
@@ -461,13 +474,10 @@ impl Renderer {
         self.check_rows(first_row, rows.len(), 3);
         let frame = &self.frame;
         let (pixels, _) = rows.as_chunks_mut::<3>();
-        match self.opts.shading {
-            Shading::Flat => {
-                self.map_rows::<false, _>(first_row, pixels, |e| frame.color::<false>(e).0)
-            }
-            Shading::Normal => {
-                self.map_rows::<true, _>(first_row, pixels, |e| frame.color::<true>(e).0)
-            }
+        if self.opts.tracks_derivative() {
+            self.map_rows::<true, _>(first_row, pixels, |e| frame.color(e).0);
+        } else {
+            self.map_rows::<false, _>(first_row, pixels, |e| frame.color(e).0);
         }
     }
 
@@ -478,13 +488,20 @@ impl Renderer {
             return;
         }
         self.check_rows(first_row, escapes.len(), 1);
-        match self.opts.shading {
-            Shading::Flat => self.map_rows::<false, _>(first_row, escapes, |e| {
-                e.map_or(PACKED_INTERIOR, |e| pack(e.smooth_iterations(), (1.0, 0.0)))
-            }),
-            Shading::Normal => self.map_rows::<true, _>(first_row, escapes, |e| {
-                e.map_or(PACKED_INTERIOR, |e| pack(e.smooth_iterations(), e.normal()))
-            }),
+        let pixel_size = self.frame.pixel_size;
+        if self.opts.tracks_derivative() {
+            self.map_rows::<true, _>(first_row, escapes, |e| {
+                e.map_or(PACKED_INTERIOR, |e| {
+                    let distance = e.distance() / pixel_size;
+                    pack(e.smooth_iterations(), e.normal(), distance)
+                })
+            });
+        } else {
+            self.map_rows::<false, _>(first_row, escapes, |e| {
+                e.map_or(PACKED_INTERIOR, |e| {
+                    pack(e.smooth_iterations(), (1.0, 0.0), f64::INFINITY)
+                })
+            });
         }
     }
 
@@ -498,29 +515,29 @@ impl Renderer {
     }
 
     /// Fills whole rows with `pixel` of each pixel's escape.
-    fn map_rows<const NORMAL: bool, T: Send>(
+    fn map_rows<const TRACK_DERIVATIVE: bool, T: Send>(
         &self,
         first_row: u32,
         rows: &mut [T],
         pixel: impl Fn(Option<&Escape>) -> T + Sync,
     ) {
         match &self.orbit {
-            None => self.map_direct::<NORMAL, T>(first_row, rows, pixel),
-            Some(orbit) => self.map_perturbed::<NORMAL, T>(orbit, first_row, rows, pixel),
+            None => self.map_direct::<TRACK_DERIVATIVE, T>(first_row, rows, pixel),
+            Some(orbit) => self.map_perturbed::<TRACK_DERIVATIVE, T>(orbit, first_row, rows, pixel),
         }
     }
 
     /// Colors arbitrary points, in pixels from the image's top left.
     pub fn render_points(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
-        match (self.opts.shading, &self.orbit) {
-            (Shading::Flat, None) => self.points_direct::<false>(points),
-            (Shading::Normal, None) => self.points_direct::<true>(points),
-            (Shading::Flat, Some(orbit)) => self.points_perturbed::<false>(orbit, points),
-            (Shading::Normal, Some(orbit)) => self.points_perturbed::<true>(orbit, points),
+        match (self.opts.tracks_derivative(), &self.orbit) {
+            (false, None) => self.points_direct::<false>(points),
+            (true, None) => self.points_direct::<true>(points),
+            (false, Some(orbit)) => self.points_perturbed::<false>(orbit, points),
+            (true, Some(orbit)) => self.points_perturbed::<true>(orbit, points),
         }
     }
 
-    fn points_direct<const NORMAL: bool>(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
+    fn points_direct<const TRACK_DERIVATIVE: bool>(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
         points
@@ -528,15 +545,18 @@ impl Renderer {
             .flat_map_iter(|chunk| {
                 let lane = |i: usize| chunk[i.min(chunk.len() - 1)];
                 let c = std::array::from_fn(|i| frame.point(lane(i)));
-                let escapes =
-                    escape_lanes::<NORMAL>(&c.map(|c| c.0), &c.map(|c| c.1), max_iterations);
-                let colors = escapes.map(|escape| frame.color::<NORMAL>(escape.as_ref()).0);
+                let escapes = escape_lanes::<TRACK_DERIVATIVE>(
+                    &c.map(|c| c.0),
+                    &c.map(|c| c.1),
+                    max_iterations,
+                );
+                let colors = escapes.map(|escape| frame.color(escape.as_ref()).0);
                 colors.into_iter().take(chunk.len())
             })
             .collect()
     }
 
-    fn points_perturbed<const NORMAL: bool>(
+    fn points_perturbed<const TRACK_DERIVATIVE: bool>(
         &self,
         orbit: &ReferenceOrbit,
         points: &[[f32; 2]],
@@ -547,13 +567,13 @@ impl Renderer {
             .par_iter()
             .map(|&[x, y]| {
                 let (dx, dy) = frame.offset_at(x as f64, y as f64);
-                let escape = orbit.escape::<NORMAL>(dx, dy, max_iterations);
-                frame.color::<NORMAL>(escape.as_ref()).0
+                let escape = orbit.escape::<TRACK_DERIVATIVE>(dx, dy, max_iterations);
+                frame.color(escape.as_ref()).0
             })
             .collect()
     }
 
-    fn map_direct<const NORMAL: bool, T: Send>(
+    fn map_direct<const TRACK_DERIVATIVE: bool, T: Send>(
         &self,
         first_row: u32,
         rows: &mut [T],
@@ -567,7 +587,8 @@ impl Renderer {
                 let ci = frame.imag(first_row as usize + offset);
                 for (block, pixels) in row.chunks_mut(LANES).enumerate() {
                     let cr = std::array::from_fn(|lane| frame.real(block * LANES + lane));
-                    let escapes = escape_lanes::<NORMAL>(&cr, &[ci; LANES], max_iterations);
+                    let escapes =
+                        escape_lanes::<TRACK_DERIVATIVE>(&cr, &[ci; LANES], max_iterations);
                     for (out, escape) in pixels.iter_mut().zip(&escapes) {
                         *out = pixel(escape.as_ref());
                     }
@@ -575,7 +596,7 @@ impl Renderer {
             });
     }
 
-    fn map_perturbed<const NORMAL: bool, T: Send>(
+    fn map_perturbed<const TRACK_DERIVATIVE: bool, T: Send>(
         &self,
         orbit: &ReferenceOrbit,
         first_row: u32,
@@ -589,7 +610,8 @@ impl Renderer {
             .for_each(|(offset, row)| {
                 let dci = frame.offset_y(first_row as usize + offset);
                 for (x, out) in row.iter_mut().enumerate() {
-                    let escape = orbit.escape::<NORMAL>(frame.offset_x(x), dci, max_iterations);
+                    let escape =
+                        orbit.escape::<TRACK_DERIVATIVE>(frame.offset_x(x), dci, max_iterations);
                     *out = pixel(escape.as_ref());
                 }
             });
@@ -681,7 +703,11 @@ struct Frame {
     drawn_bands: ColorBands,
     palette: Palette,
     interior: Rgb<u8>,
+    shading: Shading,
     shader: Shader,
+    outline: Outline,
+    /// Of the whole image, where this is only a part of it.
+    image_width: f64,
 }
 
 impl Frame {
@@ -700,6 +726,9 @@ impl Frame {
             drawn_bands: opts.drawn_bands(bands),
             palette: opts.palette,
             interior: opts.interior,
+            shading: opts.shading,
+            outline: opts.outline,
+            image_width: opts.width as f64,
             shader: opts.light.shader(),
         }
     }
@@ -738,18 +767,23 @@ impl Frame {
         self.center_y + self.offset_y(y)
     }
 
-    fn color<const NORMAL: bool>(&self, escape: Option<&Escape>) -> Rgb<u8> {
+    fn color(&self, escape: Option<&Escape>) -> Rgb<u8> {
         let Some(escape) = escape else {
             return self.interior;
         };
-        let base = self
+        let mut rgb = self
             .palette
             .color(self.smooth_position(escape.smooth_iterations()));
-        if NORMAL {
-            self.shader.shade(base, escape.normal())
-        } else {
-            base
+        if self.shading == Shading::Normal {
+            rgb = self.shader.shade(rgb, escape.normal());
         }
+        if self.outline.width > 0.0 {
+            let reach = self.outline.reach(self.image_width);
+            rgb = self
+                .outline
+                .fade(rgb, escape.distance() / self.pixel_size, reach);
+        }
+        rgb
     }
 
     fn smooth_position(&self, smooth_iterations: f64) -> f64 {
@@ -780,13 +814,29 @@ impl Escape {
 
     fn normal(&self) -> (f64, f64) {
         let (zr, zi) = self.z;
-        let (dr, di) = self.derivative;
+        let (dr, di) = rescale(self.derivative);
         let der_norm_sqr = dr * dr + di * di;
         let ur = (zr * dr + zi * di) / der_norm_sqr;
         let ui = (zi * dr - zr * di) / der_norm_sqr;
         let length = ur.hypot(ui);
         (ur / length, ui / length)
     }
+
+    /// The estimated distance to the set.
+    fn distance(&self) -> f64 {
+        let modulus = self.norm_sqr.sqrt();
+        modulus * modulus.ln() / self.derivative.0.hypot(self.derivative.1)
+    }
+}
+
+/// Scales by a power of two, which keeps the squared norm finite and the direction exact.
+fn rescale((x, y): (f64, f64)) -> (f64, f64) {
+    let largest = x.abs().max(y.abs());
+    if largest == 0.0 || !largest.is_finite() {
+        return (x, y);
+    }
+    let scale = 2f64.powi(-(largest.log2().floor() as i32));
+    (x * scale, y * scale)
 }
 
 type Lanes = [f64; LANES];
@@ -962,6 +1012,10 @@ pub(crate) fn colorings(opts: RenderOptions) -> Vec<RenderOptions> {
         },
         density: 2.5,
         shift: 0.3,
+        outline: Outline {
+            width: 30.0,
+            color: Rgb([0, 120, 60]),
+        },
         ..opts
     };
     let built_in = Palette::BUILT_IN.map(|(_, palette)| RenderOptions { palette, ..opts });
