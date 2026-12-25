@@ -10,9 +10,9 @@ use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Shading,
     Viewport,
 };
-use buffers::{Buffers, Params, Sample};
+use buffers::{Buffers, Needs, Params, Sample};
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Past this, pixel offsets approach the smallest normal f32, so they start out with a
 /// separate exponent.
@@ -142,6 +142,8 @@ pub struct GpuRenderer {
     iterate: [OnceLock<wgpu::ComputePipeline>; 16],
     color: wgpu::ComputePipeline,
     adapter_name: String,
+    /// Those of the last render, unless one is running
+    kept: Mutex<Option<Buffers>>,
 }
 
 impl GpuRenderer {
@@ -223,6 +225,7 @@ impl GpuRenderer {
             iterate: Default::default(),
             color,
             adapter_name: adapter.get_info().name,
+            kept: Mutex::new(None),
         })
     }
 
@@ -246,6 +249,16 @@ impl GpuRenderer {
 
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    /// Frees the GPU memory kept between renders, which the next one allocates again.
+    pub fn release(&self) {
+        self.keep(None);
+    }
+
+    fn keep(&self, buffers: Option<Buffers>) -> Option<Buffers> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut kept, buffers)
     }
 
     /// [`crate::auto_iterations`], probing on the GPU.
@@ -468,17 +481,17 @@ impl GpuRenderer {
         let mut points = points;
         let mut band = Vec::with_capacity(capacity);
         let mut start = 0;
-        loop {
+        let finished = loop {
             band.clear();
             band.extend(points.by_ref().take(capacity));
             let Some(&last) = band.last() else {
-                return Ok(true);
+                break true;
             };
             let count = band.len();
             params.rows = count.div_ceil(POINT_ROW) as u32;
             band.resize(params.rows as usize * POINT_ROW, last);
             self.queue
-                .write_buffer(&buffers.points, 0, bytemuck::cast_slice(&band));
+                .write_buffer(&buffers.targets.points, 0, bytemuck::cast_slice(&band));
             let finished = self
                 .band(
                     iterate,
@@ -490,10 +503,12 @@ impl GpuRenderer {
                 )
                 .await?;
             if !finished {
-                return Ok(false);
+                break false;
             }
             start += count;
-        }
+        };
+        self.keep(Some(buffers));
+        Ok(finished)
     }
 
     async fn run(
@@ -515,19 +530,21 @@ impl GpuRenderer {
             .prepare(renderer, variant, chunking, output, band_rows * width)
             .await?;
 
+        let mut finished = true;
         for first_row in (0..height).step_by(band_rows) {
             params.first_row = first_row as u32;
             params.rows = band_rows.min(height - first_row) as u32;
-            let finished = self
+            finished = self
                 .band(iterate, &buffers, params, output, cancelled, |bytes| {
                     on_rows(first_row as u32, bytes)
                 })
                 .await?;
             if !finished {
-                return Ok(false);
+                break;
             }
         }
-        Ok(true)
+        self.keep(Some(buffers));
+        Ok(finished)
     }
 
     async fn prepare(
@@ -548,19 +565,24 @@ impl GpuRenderer {
                 opts.height as f64 / opts.width as f64,
             )),
         };
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let buffers = Buffers::new(
-            self,
-            &orbit,
-            opts.max_iterations,
-            variant.skip,
+        let needs = Needs {
+            orbit,
+            max_iterations: opts.max_iterations,
+            skip: variant.skip,
             pixels,
-            output,
-        )?;
-        if scope.pop().await.is_some() {
-            return Err(GpuError::OutOfMemory);
-        }
-        let params = Params::new(renderer, &orbit, chunking.slice_steps, output);
+        };
+        let buffers = match self.keep(None) {
+            Some(kept) if kept.meet(&needs) => kept,
+            kept => {
+                let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+                let buffers = Buffers::new(self, kept, &needs)?;
+                if scope.pop().await.is_some() {
+                    return Err(GpuError::OutOfMemory);
+                }
+                buffers
+            }
+        };
+        let params = Params::new(renderer, &needs.orbit, chunking.slice_steps, output);
         Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
@@ -584,7 +606,8 @@ impl GpuRenderer {
             params.first_slice = 0;
         }
         let size = (params.rows * params.width) as u64 * output.size() as u64;
-        self.read(&buffers.readback, size, on_output).await?;
+        self.read(&buffers.targets.readback, size, on_output)
+            .await?;
         Ok(true)
     }
 
@@ -599,9 +622,9 @@ impl GpuRenderer {
         output: Output,
     ) -> Result<u32, GpuError> {
         self.queue
-            .write_buffer(&buffers.params, 0, bytemuck::bytes_of(params));
+            .write_buffer(&buffers.targets.params, 0, bytemuck::bytes_of(params));
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.clear_buffer(&buffers.unfinished, 0, None);
+        encoder.clear_buffer(&buffers.targets.unfinished, 0, None);
         let workgroups = (
             params.width.div_ceil(WORKGROUP_SIZE),
             params.rows.div_ceil(WORKGROUP_SIZE),
@@ -617,14 +640,20 @@ impl GpuRenderer {
             pass.dispatch_workgroups(workgroups.0, workgroups.1, 1);
         }
         let source = match output {
-            Output::Samples => &buffers.samples,
-            _ => &buffers.pixels,
+            Output::Samples => &buffers.targets.samples,
+            _ => &buffers.targets.pixels,
         };
         let size = (params.rows * params.width) as u64 * output.size() as u64;
-        encoder.copy_buffer_to_buffer(&buffers.unfinished, 0, &buffers.unfinished_readback, 0, 4);
-        encoder.copy_buffer_to_buffer(source, 0, &buffers.readback, 0, size);
+        encoder.copy_buffer_to_buffer(
+            &buffers.targets.unfinished,
+            0,
+            &buffers.targets.unfinished_readback,
+            0,
+            4,
+        );
+        encoder.copy_buffer_to_buffer(source, 0, &buffers.targets.readback, 0, size);
         self.queue.submit([encoder.finish()]);
-        self.read(&buffers.unfinished_readback, 4, |bytes| {
+        self.read(&buffers.targets.unfinished_readback, 4, |bytes| {
             bytemuck::pod_read_unaligned(bytes)
         })
         .await

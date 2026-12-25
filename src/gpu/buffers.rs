@@ -6,6 +6,7 @@ use crate::color::PALETTE_SIZE;
 use crate::perturbation::fixed_to_f64;
 use crate::render::{PERTURBATION_ZOOM, Renderer, Shading};
 use bytemuck::{Pod, Zeroable};
+use std::sync::Arc;
 use wgpu::BufferUsages as Usage;
 use wgpu::util::DeviceExt;
 
@@ -209,59 +210,122 @@ pub(super) struct Sample {
     normal: [f32; 2],
 }
 
-pub(super) struct Buffers {
-    pub(super) params: wgpu::Buffer,
-    pub(super) samples: wgpu::Buffer,
-    pub(super) pixels: wgpu::Buffer,
-    pub(super) unfinished: wgpu::Buffer,
-    pub(super) readback: wgpu::Buffer,
-    pub(super) unfinished_readback: wgpu::Buffer,
-    pub(super) points: wgpu::Buffer,
-    pub(super) bind_group: wgpu::BindGroup,
-    /// Only bound, but freed with the rest
-    inputs: [wgpu::Buffer; 4],
+/// What a render needs buffers for.
+pub(super) struct Needs {
+    pub(super) orbit: Arc<ReferenceOrbit>,
+    /// The orbit may go on past this; the rest of it stays behind
+    pub(super) max_iterations: usize,
+    /// Whether the render uses the skip table
+    pub(super) skip: bool,
+    /// Pixels in the largest band
+    pub(super) pixels: usize,
 }
 
-/// In the browser, dropping a buffer leaves it to the garbage collector, which cannot see how
-/// much GPU memory it holds, so renders free theirs as soon as they finish.
-impl Drop for Buffers {
-    fn drop(&mut self) {
-        let outputs = [
-            &self.params,
-            &self.samples,
-            &self.pixels,
-            &self.unfinished,
-            &self.readback,
-            &self.unfinished_readback,
-            &self.points,
-        ];
-        for buffer in outputs.into_iter().chain(&self.inputs) {
-            buffer.destroy();
-        }
-    }
+/// The buffers one render binds. Whatever still fits is taken over by the next one.
+pub(super) struct Buffers {
+    tables: Tables,
+    pub(super) targets: Targets,
+    pub(super) bind_group: wgpu::BindGroup,
 }
 
 impl Buffers {
-    /// Buffers for bands of up to `pixels` pixels, with the skip table only if `skip`. The
-    /// orbit may go on past the render's `max_iterations`; the rest of it stays behind.
+    pub(super) fn meet(&self, needs: &Needs) -> bool {
+        self.tables.meet(needs) && self.targets.meet(needs)
+    }
+
+    /// New buffers, except for what `kept` already has.
     pub(super) fn new(
         gpu: &GpuRenderer,
-        orbit: &ReferenceOrbit,
-        max_iterations: usize,
-        skip: bool,
-        pixels: usize,
-        output: Output,
+        kept: Option<Self>,
+        needs: &Needs,
     ) -> Result<Self, GpuError> {
+        // Frees what no longer fits before allocating more
+        let (tables, targets) = kept.map_or((None, None), |kept| {
+            (
+                Some(kept.tables).filter(|tables| tables.meet(needs)),
+                Some(kept.targets).filter(|targets| targets.meet(needs)),
+            )
+        });
+        let tables = match tables {
+            Some(tables) => tables,
+            None => Tables::new(gpu, needs)?,
+        };
+        let targets = targets.unwrap_or_else(|| Targets::new(&gpu.device, needs.pixels));
+        let bind_group = bind(gpu, &tables, &targets);
+        Ok(Self {
+            tables,
+            targets,
+            bind_group,
+        })
+    }
+}
+
+fn bind(gpu: &GpuRenderer, tables: &Tables, targets: &Targets) -> wgpu::BindGroup {
+    let bindings = [
+        &targets.params,
+        &tables.points,
+        &tables.steps,
+        &tables.levels,
+        &targets.states,
+        &targets.samples,
+        &targets.unfinished,
+        &targets.pixels,
+        &targets.points,
+    ];
+    let entries: Vec<_> = bindings
+        .iter()
+        .enumerate()
+        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+            binding: binding as u32,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect();
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &gpu.bind_group_layout,
+        entries: &entries,
+    })
+}
+
+/// In the browser, dropping a buffer leaves it to the garbage collector, which cannot see how
+/// much GPU memory it holds, so buffers are freed as soon as nothing uses them.
+macro_rules! free_on_drop {
+    ($owner:ty: $($buffer:ident),+) => {
+        impl Drop for $owner {
+            fn drop(&mut self) {
+                $(self.$buffer.destroy();)+
+            }
+        }
+    };
+}
+
+/// A reference orbit on the GPU, with its table of skips.
+struct Tables {
+    orbit: Arc<ReferenceOrbit>,
+    /// How many points were uploaded
+    len: usize,
+    skip: bool,
+    points: wgpu::Buffer,
+    steps: wgpu::Buffer,
+    levels: wgpu::Buffer,
+}
+
+free_on_drop!(Tables: points, steps, levels);
+
+impl Tables {
+    fn new(gpu: &GpuRenderer, needs: &Needs) -> Result<Self, GpuError> {
+        let Needs { orbit, skip, .. } = needs;
         let device = &gpu.device;
-        let points = orbit.points_within(max_iterations);
-        let table = orbit.bla().levels_within(points.len());
+        let points = orbit.points_within(needs.max_iterations);
+        let len = points.len();
+        let table = orbit.bla().levels_within(len);
         // The shader only skips from level 1 up, so the largest level stays behind
-        let uploaded = || table.clone().skip(1).filter(|_| skip);
+        let uploaded = || table.clone().skip(1).filter(|_| *skip);
         let limits = device.limits();
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        let largest = (points.len() * size_of::<OrbitPoint>())
+        let largest = (len * size_of::<OrbitPoint>())
             .max(uploaded().map(<[_]>::len).sum::<usize>() * size_of::<Step>());
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
@@ -284,6 +348,46 @@ impl Buffers {
                 usage: Usage::STORAGE,
             })
         };
+        Ok(Self {
+            orbit: orbit.clone(),
+            len,
+            skip: *skip,
+            points: init("orbit", bytemuck::cast_slice(&points)),
+            steps: init("bla", bytemuck::cast_slice(&steps)),
+            levels: init("bla levels", bytemuck::cast_slice(&levels)),
+        })
+    }
+
+    fn meet(&self, needs: &Needs) -> bool {
+        Arc::ptr_eq(&self.orbit, &needs.orbit)
+            && self.len >= needs.orbit.points_within(needs.max_iterations).len()
+            && (self.skip || !needs.skip)
+    }
+}
+
+/// What a render writes, for bands of up to `capacity` pixels.
+pub(super) struct Targets {
+    capacity: usize,
+    pub(super) params: wgpu::Buffer,
+    states: wgpu::Buffer,
+    pub(super) samples: wgpu::Buffer,
+    pub(super) pixels: wgpu::Buffer,
+    pub(super) unfinished: wgpu::Buffer,
+    pub(super) readback: wgpu::Buffer,
+    pub(super) unfinished_readback: wgpu::Buffer,
+    pub(super) points: wgpu::Buffer,
+}
+
+free_on_drop!(
+    Targets: params, states, samples, pixels, unfinished, readback, unfinished_readback, points
+);
+
+impl Targets {
+    fn meet(&self, needs: &Needs) -> bool {
+        self.capacity >= needs.pixels
+    }
+
+    fn new(device: &wgpu::Device, capacity: usize) -> Self {
         let buffer = |label, size: usize, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -292,64 +396,25 @@ impl Buffers {
                 mapped_at_creation: false,
             })
         };
-        let orbit = init("orbit", bytemuck::cast_slice(&points));
-        let bla = init("bla", bytemuck::cast_slice(&steps));
-        let bla_levels = init("bla levels", bytemuck::cast_slice(&levels));
-        let params = buffer(
-            "params",
-            size_of::<Params>(),
-            Usage::UNIFORM | Usage::COPY_DST,
-        );
-        let states = buffer("states", pixels * STATE_SIZE, Usage::STORAGE);
-        let sample_size = pixels * size_of::<Sample>();
-        let samples = buffer("samples", sample_size, Usage::STORAGE | Usage::COPY_SRC);
-        let colored_size = pixels * output.colored_size();
-        let colored = buffer("pixels", colored_size, Usage::STORAGE | Usage::COPY_SRC);
-        let unfinished = buffer(
-            "unfinished",
-            4,
-            Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
-        );
-        let readback = buffer("readback", sample_size, Usage::MAP_READ | Usage::COPY_DST);
-        let unfinished_readback =
-            buffer("unfinished readback", 4, Usage::MAP_READ | Usage::COPY_DST);
-        let points = buffer("points", pixels * 8, Usage::STORAGE | Usage::COPY_DST);
-
-        let bindings = [
-            &params,
-            &orbit,
-            &bla,
-            &bla_levels,
-            &states,
-            &samples,
-            &unfinished,
-            &colored,
-            &points,
-        ];
-        let entries: Vec<_> = bindings
-            .iter()
-            .enumerate()
-            .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding: binding as u32,
-                resource: buffer.as_entire_binding(),
-            })
-            .collect();
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &gpu.bind_group_layout,
-            entries: &entries,
-        });
-        Ok(Self {
-            params,
-            samples,
-            pixels: colored,
-            unfinished,
-            readback,
-            unfinished_readback,
-            points,
-            bind_group,
-            inputs: [orbit, bla, bla_levels, states],
-        })
+        let sample_size = capacity * Output::Samples.size();
+        let colored_size = capacity * Output::RgbaAndEscapes.size();
+        let read = Usage::MAP_READ | Usage::COPY_DST;
+        let counter = Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST;
+        Self {
+            capacity,
+            params: buffer(
+                "params",
+                size_of::<Params>(),
+                Usage::UNIFORM | Usage::COPY_DST,
+            ),
+            states: buffer("states", capacity * STATE_SIZE, Usage::STORAGE),
+            samples: buffer("samples", sample_size, Usage::STORAGE | Usage::COPY_SRC),
+            pixels: buffer("pixels", colored_size, Usage::STORAGE | Usage::COPY_SRC),
+            unfinished: buffer("unfinished", 4, counter),
+            readback: buffer("readback", sample_size.max(colored_size), read),
+            unfinished_readback: buffer("unfinished readback", 4, read),
+            points: buffer("points", capacity * 8, Usage::STORAGE | Usage::COPY_DST),
+        }
     }
 }
 

@@ -467,6 +467,59 @@ fn a_nearby_reference_is_as_exact_as_a_central_one() {
     }
 }
 
+/// Buffers left over from other views, limits, sizes and outputs change nothing.
+#[test]
+fn kept_buffers_draw_the_same_picture() {
+    let gpu = GpuRenderer::new().unwrap();
+    let small = RenderOptions {
+        width: 37,
+        height: 23,
+        max_iterations: 3000,
+        ..RenderOptions::default()
+    };
+    let large = RenderOptions {
+        width: 96,
+        height: 64,
+        ..small
+    };
+    let fewer = RenderOptions {
+        max_iterations: 500,
+        ..small
+    };
+    let deep = deep_seahorse();
+    let first = Renderer::unprobed_for_gpu(&deep, &small, None);
+    let moved = deep.pan(1.0 / deep.zoom, 0.0);
+    let renderers = [
+        Renderer::unprobed_for_gpu(&deep, &large, Some(&first)),
+        Renderer::unprobed_for_gpu(&deep, &fewer, Some(&first)),
+        Renderer::unprobed_for_gpu(&preset("spirals").unwrap(), &small, None),
+        Renderer::unprobed_for_gpu(&moved, &small, Some(&first)),
+        Renderer::unprobed_for_gpu(&misiurewicz_i(1e40), &large, None),
+        first,
+    ];
+    for renderer in &renderers {
+        gpu.release();
+        let fresh = gpu.draw(renderer).unwrap();
+        for before in &renderers {
+            gpu.draw(before).unwrap();
+            assert!(gpu.draw(renderer).unwrap() == fresh);
+            let points = [[3.0, 4.0], [20.5, 11.25]];
+            let mut colors = [Vec::new(), Vec::new()];
+            for colors in &mut colors {
+                pollster::block_on(gpu.render_points(
+                    renderer,
+                    points.into_iter(),
+                    || false,
+                    |_, rgba| colors.extend_from_slice(rgba),
+                ))
+                .unwrap();
+                gpu.release();
+            }
+            assert_eq!(colors[0], colors[1]);
+        }
+    }
+}
+
 /// With one iteration, only the main cardioid and bulb test can make a pixel interior.
 #[test]
 fn bulb_test_matches_the_cpu_on_their_boundaries() {
