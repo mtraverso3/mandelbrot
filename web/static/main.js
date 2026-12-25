@@ -1,6 +1,7 @@
 import init from './mandelbrot_web.js';
 import { createAutoZoom } from './autozoom.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
+import { createMotion } from './motion.js';
 import * as panel from './panel.js';
 import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
@@ -59,6 +60,15 @@ const autoZoom = createAutoZoom({
     },
 });
 
+const motion = createMotion({
+    size: () => canvas,
+    draw: (view) => screen.reproject(view, view),
+    addFrame: screen.addFrame,
+    renderKeyframe: renderer.renderKeyframe,
+    lastRenderSeconds: renderer.lastRenderSeconds,
+    onSettled: render,
+});
+
 // The keyframe on screen becomes the render later zooms stretch
 function stopAutoZoom() {
     const frame = autoZoom.stop();
@@ -71,6 +81,7 @@ function toggleAutoZoom() {
         writeUrl(false);
         render();
     } else {
+        motion.stop();
         renderer.stop();
         autoZoom.start();
     }
@@ -87,6 +98,7 @@ function writeUrl(push) {
 
 function render() {
     stopAutoZoom();
+    motion.stop();
     renderer.render();
 }
 
@@ -109,14 +121,25 @@ function resize() {
 // Moves to `view` right away by stretching the last render; the caller renders it
 function showView(view) {
     stopAutoZoom();
+    motion.stop();
     const from = state.view;
     state.view = view;
     screen.reproject(from, view);
 }
 
-function navigate(view, { push = true } = {}) {
-    showView(view);
+// Moves to `view` as one of many moves in a row, which renders it in full once they stop
+function move(view, { push = false, glide = false } = {}) {
+    stopAutoZoom();
+    if (!motion.active) renderer.stop();
+    const from = state.view;
+    state.view = view;
+    motion.move(from, view, glide);
     writeUrl(push);
+}
+
+function navigate(view) {
+    showView(view);
+    writeUrl(true);
     render();
 }
 
@@ -133,6 +156,7 @@ function zoomOut() {
 window.addEventListener('popstate', () => {
     url.cancelUrlUpdate();
     stopAutoZoom();
+    motion.stop();
     const from = state.view;
     Object.assign(state, url.readHash());
     screen.reproject(from, state.view);
@@ -166,8 +190,7 @@ async function main() {
     setupInput(canvas, {
         view: () => state.view,
         navigate, goToPreset, autoZoom, toggleAutoZoom,
-        stopRendering: renderer.stop,
-        showView, writeUrl, render,
+        move, writeUrl,
     });
     await renderer.start();
     resizeCanvas();

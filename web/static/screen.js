@@ -1,20 +1,31 @@
 import { rectIn } from './view.js';
 
 /**
- * Draws on the visible `canvas`, and keeps a copy of the last finished render to stretch over
- * new views until theirs is ready. A finished render is `{ canvas, view }`.
+ * Draws on the visible `canvas`, and keeps finished frames to stretch over new views until
+ * theirs is ready. A frame is `{ canvas, view, bands }`, with the color bands it was drawn in.
  */
 export function createScreen(canvas) {
     const context = canvas.getContext('2d');
     const snapshot = document.createElement('canvas');
-    // The last finished render, which zooming stretches until the next one is ready
-    const rendered = { canvas: document.createElement('canvas'), view: null };
+    // The last finished render, then the latest frames of views on the move since
+    let frames = [];
 
-    function keep(view) {
-        rendered.canvas.width = canvas.width;
-        rendered.canvas.height = canvas.height;
-        rendered.canvas.getContext('2d').drawImage(canvas, 0, 0);
-        rendered.view = view;
+    // Makes what is on the canvas the finished render of `view`
+    function keep(view, bands = null) {
+        frames = [{ canvas: copyOf(canvas), view, bands }];
+    }
+
+    function copyOf(source) {
+        const copy = document.createElement('canvas');
+        copy.width = source.width;
+        copy.height = source.height;
+        copy.getContext('2d').drawImage(source, 0, 0);
+        return copy;
+    }
+
+    // Two frames, as one may lie beside the view that the other covers
+    function addFrame(frame) {
+        frames = [frames[0], ...frames.slice(1).slice(-1), frame];
     }
 
     function clear() {
@@ -33,38 +44,38 @@ export function createScreen(canvas) {
         context.globalAlpha = 1;
     }
 
-    // Stretches the last finished render over the new view, so repeated zooms never resample
-    // an already stretched image
+    // Stretches the frames over the new view, sharpest on top, so repeated zooms never resample
+    // an already stretched image. Those in other colors than the latest go below it.
     function reproject(from, to) {
-        if (!rendered.view) keep(from);
+        if (!frames.length) keep(from);
         clear();
-        drawFrom(rendered, to);
+        const { bands } = frames.at(-1);
+        const matches = (frame) => frame.bands?.[0] === bands?.[0] && frame.bands?.[1] === bands?.[1];
+        const sharpness = (frame) => frame.canvas.width * frame.view.zoom;
+        const order = (a, b) => matches(a) - matches(b) || sharpness(a) - sharpness(b);
+        for (const frame of [...frames].sort(order)) drawFrom(frame, to);
     }
 
-    // Whether the last finished render covers `view`, magnified at most `most` times
+    // Whether a frame covers `view`, magnified at most `most` times
     function covers(view, most) {
-        if (!rendered.view) return false;
-        const rect = rectIn(rendered, view, canvas);
-        return rect.x >= 0 && rect.y >= 0
-            && rect.x + rect.width <= rendered.canvas.width
-            && rect.y + rect.height <= rendered.canvas.height
-            && canvas.width / rect.width <= most;
+        return frames.some((frame) => {
+            const rect = rectIn(frame, view, canvas);
+            return rect.x >= 0 && rect.y >= 0
+                && rect.x + rect.width <= frame.canvas.width
+                && rect.y + rect.height <= frame.canvas.height
+                && canvas.width / rect.width <= most;
+        });
     }
 
-    // A copy of the last finished render, or null before the first
+    // A copy of the latest frame, or null before the first
     function finished() {
-        if (!rendered.view) return null;
-        const copy = document.createElement('canvas');
-        copy.width = rendered.canvas.width;
-        copy.height = rendered.canvas.height;
-        copy.getContext('2d').drawImage(rendered.canvas, 0, 0);
-        return { canvas: copy, view: rendered.view };
+        const latest = frames.at(-1);
+        return latest ? { ...latest, canvas: copyOf(latest.canvas) } : null;
     }
 
     // Makes `frame` the render that later zooms stretch
     function adopt(frame) {
-        rendered.canvas = frame.canvas;
-        rendered.view = frame.view;
+        frames = [frame];
     }
 
     // Fits the canvas to its size on the page at `scale` pixels per CSS pixel, returning whether
@@ -84,5 +95,5 @@ export function createScreen(canvas) {
         return true;
     }
 
-    return { canvas, context, keep, clear, drawFrom, reproject, covers, finished, adopt, resize };
+    return { canvas, context, keep, addFrame, clear, drawFrom, reproject, covers, finished, adopt, resize };
 }
