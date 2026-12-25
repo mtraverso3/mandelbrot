@@ -120,6 +120,36 @@ for (const gpu of [false, true]) {
             assert.notDeepEqual(await pixels(page), start);
         });
 
+        test('pans by dragging and zooms into a box with Shift', async () => {
+            const page = await viewer.open('#p=seahorse-spiral');
+            const view = () => {
+                const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+                return { x: Number(params.get('x')), y: Number(params.get('y')), zoom: Number(params.get('z')) };
+            };
+            const drag = async () => {
+                const url = page.url();
+                await page.mouse.move(100, 80);
+                await page.mouse.down();
+                await page.mouse.move(130, 90, { steps: 4 });
+                await page.mouse.move(160, 100, { steps: 4 });
+                await page.mouse.up();
+                await page.waitForFunction((before) => location.href !== before, url);
+                await finished(page);
+            };
+            const start = view();
+            const pixel = 3 / start.zoom / 240;
+            await drag();
+            const panned = view();
+            assert.equal(panned.zoom, start.zoom);
+            assert.ok(Math.abs((start.x - panned.x) / pixel - 60) < 0.01, 'the picture follows the mouse');
+            assert.ok(Math.abs((start.y - panned.y) / pixel - 20) < 0.01, 'the picture follows the mouse');
+            await assertDraws(page);
+            await page.keyboard.down('Shift');
+            await drag();
+            assert.ok(Math.abs(view().zoom / start.zoom - 4) < 1e-6, `zoom ${view().zoom}`);
+            await assertDraws(page);
+        });
+
         // The moved view keeps the first one's reference orbit, which its workers share
         test('keeps the picture in place when panning a deep view', async () => {
             const page = await viewer.open(DEEP);

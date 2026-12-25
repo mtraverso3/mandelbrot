@@ -26,6 +26,10 @@ html, body {
     touch-action: none;
 }
 
+#view.panning {
+    cursor: grabbing;
+}
+
 #selection {
     position: fixed;
     border: 1px solid var(--accent);
