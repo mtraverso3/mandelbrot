@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798191688930,
+  "lastUpdate": 1798192064991,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -4088,6 +4088,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.42",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 179.04 ms, max 183.26 ms, 6 samples; AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "029eba6d865032440eb64389366676a3fc590312",
+          "message": "Draw in custom gradients, light, interior color and density\n\nA palette was one of five fixed lists. It is now data: up to 16 stops,\nwritten as text that the command line and links both take. The light's\ndirection and strength, the interior's color and how densely the colors\nfollow each other can be chosen too. Links also carry the color bands, so\nthat they show exactly the shared picture.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUy17qZBKxVnaT6Syg6",
+          "timestamp": "2026-12-25T01:45:11-08:00",
+          "tree_id": "ca1c84e5d8bfc424421468148c36d8c014ada7d8",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/029eba6d865032440eb64389366676a3fc590312"
+        },
+        "date": 1798192064395,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 51.87,
+            "range": "± 2.52",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 51.28 ms, max 62.19 ms, 19 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 34.33,
+            "range": "± 0.7",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 34.19 ms, max 37.20 ms, 29 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 753,
+            "range": "± 1.94",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 752.11 ms, max 757.52 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 486.28,
+            "range": "± 34.88",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 483.76 ms, max 572.90 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 701.48,
+            "range": "± 1.4",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 699.16 ms, max 703.19 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 478.7,
+            "range": "± 5.16",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 475.23 ms, max 489.49 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 123.1,
+            "range": "± 0.86",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 123.02 ms, max 125.83 ms, 9 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 656.64,
+            "range": "± 6.43",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 643.76 ms, max 658.04 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 460.98,
+            "range": "± 5.43",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 451.16 ms, max 463.83 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 109.57,
+            "range": "± 0.57",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 107.85 ms, max 110.21 ms, 10 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.38,
+            "range": "± 0.71",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.24 ms, max 48.95 ms, 22 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 83.72,
+            "range": "± 1.18",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 81.54 ms, max 85.86 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 25.22,
+            "range": "± 0.88",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 23.00 ms, max 27.51 ms, 40 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 139.8,
+            "range": "± 3.05",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 137.23 ms, max 147.25 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
