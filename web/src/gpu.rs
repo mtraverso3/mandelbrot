@@ -1,5 +1,5 @@
 use crate::{bands, options, supersample, viewport};
-use mandelbrot::{ColorBands, GpuError, GpuRenderer, RenderOptions, Renderer};
+use mandelbrot::{ColorBands, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -140,7 +140,8 @@ impl GpuViewer {
         }))
     }
 
-    /// Calls `on_rows(firstRow, rgba)` for each band as it finishes.
+    /// Calls `on_rows(firstRow, rgba, escapes)` for each band as it
+    /// finishes, where `escapes` is what `recolor` takes, or undefined without `keep_escapes`.
     /// Resolves to whether the render finished, rather than being cancelled by a later one.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -155,6 +156,7 @@ impl GpuViewer {
         palette: &str,
         band_scale: f64,
         band_phase: f64,
+        keep_escapes: bool,
         on_rows: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
         let bands = ColorBands {
@@ -169,18 +171,25 @@ impl GpuViewer {
         Ok(wasm_bindgen_futures::future_to_promise(async move {
             let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
             let renderer = inner.keep(renderer);
-            let finished = inner
-                .gpu
-                .render_rows(
-                    &renderer,
-                    || inner.generation.get() != generation,
-                    |first_row, rgba| {
-                        let rgba = js_sys::Uint8Array::from(rgba);
-                        let _ = on_rows.call2(&JsValue::NULL, &first_row.into(), &rgba);
-                    },
-                )
-                .await
-                .map_err(js_error)?;
+            let cancelled = || inner.generation.get() != generation;
+            let pass_on = |first_row: u32, rgba: &[u8], escapes: JsValue| {
+                let rgba = js_sys::Uint8Array::from(rgba);
+                let _ = on_rows.call3(&JsValue::NULL, &first_row.into(), &rgba, &escapes);
+            };
+            let finished = if keep_escapes {
+                let on_rows = |first_row, rgba: &[u8], escapes: &[PackedEscape]| {
+                    let escapes = js_sys::Uint32Array::from(escapes.as_flattened());
+                    pass_on(first_row, rgba, escapes.into());
+                };
+                inner
+                    .gpu
+                    .render_rows_and_escapes(&renderer, cancelled, on_rows)
+                    .await
+            } else {
+                let on_rows = |first_row, rgba: &[u8]| pass_on(first_row, rgba, JsValue::UNDEFINED);
+                inner.gpu.render_rows(&renderer, cancelled, on_rows).await
+            };
+            let finished = finished.map_err(js_error)?;
             Ok(finished.into())
         }))
     }

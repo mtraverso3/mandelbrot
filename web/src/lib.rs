@@ -160,6 +160,57 @@ pub fn render_rows_rgba(
     })
 }
 
+/// The rows' packed escapes, for `recolor`.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderEscapes)]
+pub fn render_escapes(
+    center_x: &str,
+    center_y: &str,
+    zoom: f64,
+    width: u32,
+    height: u32,
+    max_iterations: u32,
+    normal_shading: bool,
+    first_row: u32,
+    row_count: u32,
+    band_scale: f64,
+    band_phase: f64,
+) -> Result<Vec<u32>, JsError> {
+    let view = viewport(center_x, center_y, zoom)?;
+    let opts = options(width, height, max_iterations, normal_shading, "");
+    let bands = ColorBands {
+        scale: band_scale,
+        phase: band_phase,
+    };
+    LAST.with_borrow_mut(|last| {
+        let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
+        let row_count = row_count.min(height.saturating_sub(first_row));
+        let mut words = vec![0; width as usize * row_count as usize * 2];
+        let (escapes, _) = words.as_chunks_mut();
+        renderer.render_escapes(first_row, escapes);
+        *last = Some(renderer);
+        Ok(words)
+    })
+}
+
+/// Colors escapes from `renderEscapes` as RGBA. Normal shading needs them rendered with it.
+#[wasm_bindgen]
+pub fn recolor(
+    escapes: &[u32],
+    normal_shading: bool,
+    palette: &str,
+    band_scale: f64,
+    band_phase: f64,
+) -> Vec<u8> {
+    let bands = ColorBands {
+        scale: band_scale,
+        phase: band_phase,
+    };
+    let (escapes, _) = escapes.as_chunks();
+    let opts = options(0, 0, 0, normal_shading, palette);
+    mandelbrot::recolor(escapes, bands, opts.palette, opts.shading)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderPixels)]
 pub fn render_pixels(

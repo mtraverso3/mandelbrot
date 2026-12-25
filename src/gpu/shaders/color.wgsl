@@ -5,6 +5,12 @@ const LIGHT_HEIGHT: f32 = 1.0;
 const AMBIENT_LIGHT: f32 = 0.3;
 const BRIGHTNESS_BOOST: f32 = 1.3;
 const WHITE: u32 = 0xffffffffu;
+// As in recolor.rs
+const PACKED_INTERIOR: vec2<u32> = vec2(0xffffffffu);
+const COUNT_BIAS: i32 = 16;
+const MAX_COUNT: i32 = 0xfffffe;
+const COUNT_UNIT: f32 = 16777216.0;
+const QUARTER: f32 = 16384.0;
 
 @compute @workgroup_size(8, 8)
 fn color(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -13,6 +19,12 @@ fn color(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let index = id.y * params.width + id.x;
     let sample = samples[index];
+    if params.pack_escapes != 0u {
+        let packed = pack_escape(sample);
+        let at = params.width * params.rows + 2u * index;
+        pixels[at] = packed.x;
+        pixels[at + 1u] = packed.y;
+    }
     if sample.iterations >= UNDECIDED {
         pixels[index] = WHITE;
         return;
@@ -25,9 +37,34 @@ fn color(@builtin(global_invocation_id) id: vec3<u32>) {
     pixels[index] = channels.x | (channels.y << 8u) | (channels.z << 16u) | 0xff000000u;
 }
 
+/// What to take off a point's iterations + 1 to make them smooth.
+fn escape_fraction(sample: Sample) -> f32 {
+    return log2(0.5 * log2(sample.norm_sqr));
+}
+
+/// `recolor::pack` for the CPU's recoloring, with whole iterations kept apart from the fraction
+/// as f32 cannot hold both.
+fn pack_escape(sample: Sample) -> vec2<u32> {
+    if sample.iterations >= UNDECIDED {
+        return PACKED_INTERIOR;
+    }
+    let below = -escape_fraction(sample);
+    let whole = min(i32(sample.iterations), MAX_COUNT) + 1 + COUNT_BIAS + i32(floor(below));
+    let count = u32(clamp(whole, 0, MAX_COUNT));
+    let fraction = min(u32((below - floor(below)) * COUNT_UNIT), 0xffffffu);
+    let direction = pack_direction(sample.normal);
+    return vec2((fraction << 16u) | direction, (count << 8u) | (fraction >> 16u));
+}
+
+fn pack_direction(normal: vec2<f32>) -> u32 {
+    let along = normal.y / (abs(normal.x) + abs(normal.y));
+    let turn = select(along, 2.0 - along, normal.x < 0.0);
+    return u32(i32(round(turn * QUARTER))) & 0xffffu;
+}
+
 /// Smooth iterations / band scale + phase, reduced modulo the palette size.
 fn palette_position(sample: Sample) -> f32 {
-    let nu = log2(0.5 * log2(sample.norm_sqr));
+    let nu = escape_fraction(sample);
     let block_mask = (1u << ITERATION_BLOCK_BITS) - 1u;
     let blocks = f32(sample.iterations >> ITERATION_BLOCK_BITS) * params.band_cycle;
     let rest = f32(sample.iterations & block_mask) + 1.0 - nu;

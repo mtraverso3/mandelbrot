@@ -1,4 +1,4 @@
-import init, { lastOrbit, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
+import init, { lastOrbit, recolor, renderEscapes, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
 
 const ready = init();
 
@@ -31,6 +31,17 @@ self.onmessage = async ({ data: task }) => {
             bands[0], bands[1],
         );
         self.postMessage({ ...task, pixels }, [pixels.buffer]);
+        return;
+    }
+    if (task.pass === 'full') {
+        const escapes = renderEscapes(
+            view.x, view.y, view.zoom,
+            width, height, iterations, normal,
+            task.firstRow, task.rowCount,
+            bands[0], bands[1],
+        );
+        const pixels = recolor(escapes, normal, palette, bands[0], bands[1]);
+        self.postMessage({ ...task, pixels, escapes }, [pixels.buffer, escapes.buffer]);
         return;
     }
     const pixels = renderRows(

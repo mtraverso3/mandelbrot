@@ -4,6 +4,7 @@ mod coordinate;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod perturbation;
+mod recolor;
 mod render;
 mod resample;
 
@@ -12,6 +13,7 @@ pub use coordinate::{Coordinate, ParseCoordinateError};
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuError, GpuRenderer};
 pub use perturbation::ReferenceOrbit;
+pub use recolor::{PackedEscape, recolor};
 pub use render::{
     ColorBands, MAX_AUTO_ITERATIONS, MAX_ZOOM, PERTURBATION_ZOOM, RenderOptions, Renderer, Shading,
     Viewport, auto_iterations, render, render_rows,
