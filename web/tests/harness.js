@@ -18,6 +18,8 @@ const GPU_ARGS = [
     '--enable-features=Vulkan',
     '--use-webgpu-adapter=swiftshader',
     '--use-vulkan=swiftshader',
+    // Without this, drawing to a WebGPU canvas loses the device
+    '--use-angle=swiftshader',
 ];
 
 export async function startViewer({ gpu }) {

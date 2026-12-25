@@ -1,5 +1,7 @@
 use crate::{bands, options, supersample, viewport};
-use mandelbrot::{ColorBands, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer};
+use mandelbrot::{
+    ColorBands, GpuCanvas, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -16,6 +18,8 @@ struct Inner {
     // Choosing a view's iterations and bands, its preview, full render and refinement share a
     // reference orbit and one probe
     last: RefCell<Option<Rc<Renderer>>>,
+    /// Where `draw` draws to
+    canvas: RefCell<Option<Rc<GpuCanvas>>>,
 }
 
 impl Inner {
@@ -51,6 +55,7 @@ impl GpuViewer {
                 gpu,
                 generation: Cell::new(0),
                 last: RefCell::new(None),
+                canvas: RefCell::new(None),
             }),
         })
     }
@@ -63,6 +68,14 @@ impl GpuViewer {
     /// Frees the GPU memory kept for the next render.
     pub fn release(&self) {
         self.inner.gpu.release();
+    }
+
+    /// Makes `canvas` the one that `draw` draws to.
+    #[wasm_bindgen(js_name = drawTo)]
+    pub fn draw_to(&self, canvas: web_sys::OffscreenCanvas) -> Result<(), JsValue> {
+        let canvas = self.inner.gpu.canvas(canvas).map_err(js_error)?;
+        *self.inner.canvas.borrow_mut() = Some(Rc::new(canvas));
+        Ok(())
     }
 
     pub fn cancel(&self) {
@@ -200,6 +213,54 @@ impl GpuViewer {
                 inner.gpu.render_rows(&renderer, cancelled, on_rows).await
             };
             let finished = finished.map_err(js_error)?;
+            Ok(finished.into())
+        }))
+    }
+
+    /// Renders the whole picture onto the canvas given to `drawTo`, a band at a time. Calls
+    /// `on_drawn(firstRow)` for each, which has to take it off the canvas right away. Resolves
+    /// like `render`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        center_x: &str,
+        center_y: &str,
+        zoom: f64,
+        width: u32,
+        height: u32,
+        max_iterations: u32,
+        normal_shading: bool,
+        palette: &str,
+        band_scale: f64,
+        band_phase: f64,
+        on_drawn: js_sys::Function,
+    ) -> Result<js_sys::Promise, JsError> {
+        let bands = ColorBands {
+            scale: band_scale,
+            phase: band_phase,
+        };
+        let view = viewport(center_x, center_y, zoom)?;
+        let opts = options(width, height, max_iterations, normal_shading, palette);
+        let canvas = self.inner.canvas.borrow().clone();
+        let canvas = canvas.ok_or_else(|| JsError::new("there is no canvas to draw to"))?;
+        self.cancel();
+        let inner = self.inner.clone();
+        let generation = inner.generation.get();
+        Ok(wasm_bindgen_futures::future_to_promise(async move {
+            let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
+            let renderer = inner.keep(renderer);
+            let finished = inner
+                .gpu
+                .draw_rows(
+                    &renderer,
+                    &canvas,
+                    || inner.generation.get() != generation,
+                    |first_row| {
+                        let _ = on_drawn.call1(&JsValue::NULL, &first_row.into());
+                    },
+                )
+                .await
+                .map_err(js_error)?;
             Ok(finished.into())
         }))
     }

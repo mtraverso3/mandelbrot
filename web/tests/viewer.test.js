@@ -182,6 +182,34 @@ for (const gpu of [false, true]) {
             await assertDraws(page);
         });
 
+        // Frames of a moving view stay on the GPU, unlike those that are saved
+        test('draws the same picture straight from the GPU', { skip: !gpu }, async () => {
+            const page = await viewer.open();
+            const [drawn, read] = await page.evaluate(async () => {
+                const worker = new Worker('gpu-worker.js', { type: 'module' });
+                const next = () => new Promise((resolve) => {
+                    worker.onmessage = ({ data }) => resolve(data);
+                });
+                await next();
+                const render = (pass) => {
+                    const view = { x: '-0.75', y: '0', zoom: 1 };
+                    const passes = [{ pass, width: 240, height: 160 }];
+                    const colors = { normal: false, palette: 'classic', bands: null };
+                    worker.postMessage({ generation: 1, view, iterations: 1000, ...colors, passes });
+                    return next();
+                };
+                const { pixels } = await render('export');
+                let bitmap;
+                // The worker first tries whether drawing works
+                while (!bitmap) ({ bitmap } = await render('keyframe'));
+                const context = new OffscreenCanvas(240, 160).getContext('2d');
+                context.drawImage(bitmap, 0, 0);
+                return [context.getImageData(0, 0, 240, 160).data, pixels].map((rgba) => Array.from(rgba));
+            });
+            assert.ok(describe(read).colors > 50);
+            assert.deepEqual(drawn, read);
+        });
+
         // The moved view keeps the first one's reference orbit, which its workers share
         test('keeps the picture in place when panning a deep view', async () => {
             const page = await viewer.open(DEEP);

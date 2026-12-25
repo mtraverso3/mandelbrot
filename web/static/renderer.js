@@ -102,7 +102,10 @@ export function createRenderer(state, screen, host) {
     }
 
     function onGpuMessage(message) {
-        if (message.generation !== generation) return;
+        if (message.generation !== generation) {
+            message.bitmap?.close();
+            return;
+        }
         if (message.kind === 'band') {
             drawBand(message);
         } else if (message.kind === 'pixels') {
@@ -431,10 +434,19 @@ export function createRenderer(state, screen, host) {
         dispatch();
     }
 
-    function drawBand({ pass, pixels, firstColumn, columnCount, firstRow, rowCount, bands, escapes }) {
-        const image = new ImageData(new Uint8ClampedArray(pixels.buffer), columnCount, rowCount);
+    // The GPU's previews and keyframes come as a `bitmap`, everything else as `pixels`
+    function drawBand({ pass, bitmap, pixels, firstColumn, columnCount, firstRow, rowCount, bands, escapes }) {
+        const image = pixels && new ImageData(new Uint8ClampedArray(pixels.buffer), columnCount, rowCount);
+        const put = (target) => {
+            if (image) {
+                target.putImageData(image, firstColumn, firstRow);
+            } else {
+                target.drawImage(bitmap, firstColumn, firstRow);
+                bitmap.close();
+            }
+        };
         if (pass === 'preview') {
-            job.preview.getContext('2d').putImageData(image, 0, firstRow);
+            put(job.preview.getContext('2d'));
             job.previewRows += rowCount;
             if (job.previewRows === job.preview.height) {
                 const previewed = job;
@@ -443,8 +455,7 @@ export function createRenderer(state, screen, host) {
             }
             return;
         }
-        const target = pass === 'full' ? ctx : job.target.getContext('2d');
-        target.putImageData(image, firstColumn, firstRow);
+        put(pass === 'full' ? ctx : job.target.getContext('2d'));
         job.done += columnCount * rowCount;
         if (pass === 'full') {
             job.fullBands.push({ image, firstColumn, firstRow });
