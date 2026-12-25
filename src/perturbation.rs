@@ -1,6 +1,7 @@
-use crate::bla;
+use crate::bla::{self, Tabled};
+use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
-use crate::{Coordinate, Viewport, Zoom};
+use crate::{Coordinate, Formula, Viewport, Zoom};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use std::sync::Arc;
@@ -18,12 +19,11 @@ const MAX_SPARE_REACH: f64 = 16.0;
 pub(crate) const INTERIOR_CONTRACTION: f64 = 1e-6;
 pub(crate) const CONTRACTION_CAP: f64 = 1e100;
 
-/// How far a point has been iterated, to go on from there.
+/// How far a point has been iterated, to go on from there, but for its derivative.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Progress {
     delta: (f64, f64),
-    derivative: (f64, f64),
-    contraction: Contraction,
+    contraction: Matrix,
     checkpoint: (f64, f64, f64, f64),
     next_checkpoint: usize,
     /// Index into the reference orbit
@@ -37,8 +37,7 @@ impl Progress {
     pub(crate) fn start() -> Self {
         Self {
             delta: (0.0, 0.0),
-            derivative: (1.0, 0.0),
-            contraction: Contraction::new(),
+            contraction: Matrix::ONE,
             checkpoint: (f64::NAN, f64::NAN, f64::NAN, f64::NAN),
             next_checkpoint: CYCLE_CHECK_START,
             m: 0,
@@ -50,6 +49,7 @@ impl Progress {
 
 #[derive(Clone, Debug)]
 pub struct ReferenceOrbit {
+    formula: Formula,
     center_x: Coordinate,
     center_y: Coordinate,
     max_iterations: usize,
@@ -60,7 +60,7 @@ pub struct ReferenceOrbit {
     points: Vec<(f64, f64)>,
     /// The largest offset from the reference that `bla` is valid for
     reach: f64,
-    bla: bla::Table,
+    bla: bla::AnyTable,
 }
 
 fn max_offset(view: &Viewport, aspect: f64) -> f64 {
@@ -85,6 +85,7 @@ impl ReferenceOrbit {
         let mut orbit = Self {
             last: Some((BigInt::ZERO, BigInt::ZERO)),
             ..Self::from_points(
+                view.formula,
                 (view.center_x.clone(), view.center_y.clone()),
                 precision_bits(view.zoom),
                 max_offset(view, aspect),
@@ -100,19 +101,23 @@ impl ReferenceOrbit {
     /// [`frac_bits`](Self::frac_bits), [`reach`](Self::reach) and
     /// [`points_within`](Self::points_within) the limit. It cannot be extended.
     pub fn from_points(
+        formula: Formula,
         (center_x, center_y): (Coordinate, Coordinate),
         frac_bits: u32,
         reach: f64,
         max_iterations: usize,
         points: Vec<(f64, f64)>,
     ) -> Self {
+        let mut bla = bla::AnyTable::new(formula);
+        bla.extend(formula, &points, reach);
         Self {
+            formula,
             center_x,
             center_y,
             max_iterations,
             frac_bits,
             last: None,
-            bla: bla::Table::new(&points, reach),
+            bla,
             points,
             reach,
         }
@@ -132,6 +137,7 @@ impl ReferenceOrbit {
         };
         let frac_bits = self.frac_bits;
         let shift = frac_bits as usize;
+        let (real, imaginary) = self.formula.folds();
         let cr = self.center_x.to_fixed(frac_bits);
         let ci = self.center_y.to_fixed(frac_bits);
         self.points
@@ -140,13 +146,13 @@ impl ReferenceOrbit {
             let zr2 = (&*zr * &*zr) >> shift;
             let zi2 = (&*zi * &*zi) >> shift;
             let zri = (&*zr * &*zi) >> (shift - 1);
-            *zr = zr2 - zi2 + &cr;
-            *zi = zri + &ci;
+            *zr = real.apply_exact(zr2 - zi2) + &cr;
+            *zi = imaginary.apply_exact(zri) + &ci;
             self.points
                 .push((fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits)));
         }
         self.max_iterations = max_iterations;
-        self.bla.extend(&self.points, self.reach);
+        self.bla.extend(self.formula, &self.points, self.reach);
     }
 
     /// The same orbit with a table for offsets up to `reach`.
@@ -154,6 +160,7 @@ impl ReferenceOrbit {
         Self {
             last: self.last.clone(),
             ..Self::from_points(
+                self.formula,
                 (self.center_x.clone(), self.center_y.clone()),
                 self.frac_bits,
                 reach,
@@ -171,7 +178,7 @@ impl ReferenceOrbit {
         max_iterations: usize,
         aspect: f64,
     ) -> Option<Arc<Self>> {
-        if self.frac_bits < zoom_bits(view.zoom) + MIN_GUARD_BITS {
+        if self.formula != view.formula || self.frac_bits < zoom_bits(view.zoom) + MIN_GUARD_BITS {
             return None;
         }
         let (dx, dy) = self.offset_of(view);
@@ -225,7 +232,7 @@ impl ReferenceOrbit {
     }
 
     #[cfg(feature = "gpu")]
-    pub(crate) fn bla(&self) -> &bla::Table {
+    pub(crate) fn bla(&self) -> &bla::AnyTable {
         &self.bla
     }
 
@@ -286,25 +293,40 @@ impl ReferenceOrbit {
         dci: f64,
         max_iterations: usize,
     ) -> Outcome {
+        with_map!(self.formula, M => self
+            .iterate_map::<M, TRACK_DERIVATIVE, SKIP, DETECT_INTERIOR>(progress, (dcr, dci), max_iterations))
+    }
+
+    fn iterate_map<
+        M: Map,
+        const TRACK_DERIVATIVE: bool,
+        const SKIP: bool,
+        const DETECT_INTERIOR: bool,
+    >(
+        &self,
+        progress: &mut Progress,
+        dc: Complex,
+        max_iterations: usize,
+    ) -> Outcome {
+        let table = M::Linear::table(&self.bla);
         let orbit = &self.points;
         let last = orbit.len() - 1;
         let Progress {
             delta: (mut dr, mut di),
-            derivative: (mut der_r, mut der_i),
-            mut contraction,
             mut checkpoint,
             mut next_checkpoint,
             mut m,
             mut n,
             ..
         } = *progress;
+        let mut derivative = M::Linear::ONE;
+        let mut contraction = Contraction(M::Linear::from_matrix(progress.contraction));
         let grows = DETECT_INTERIOR && !has_escaped(orbit);
         macro_rules! save {
             () => {
                 *progress = Progress {
                     delta: (dr, di),
-                    derivative: (der_r, der_i),
-                    contraction,
+                    contraction: contraction.0.matrix(),
                     checkpoint,
                     next_checkpoint,
                     m,
@@ -316,24 +338,18 @@ impl ReferenceOrbit {
 
         while n < max_iterations {
             let skip = SKIP
-                .then(|| self.bla.lookup(m, dr * dr + di * di, max_iterations - n))
+                .then(|| table.lookup(m, dr * dr + di * di, max_iterations - n))
                 .flatten();
             if DETECT_INTERIOR && !progress.open {
                 let length = skip.map_or(0, |(_, length)| length);
-                if self.bla.cut_short(m, dr * dr + di * di, length, grows) {
+                if table.cut_short(m, dr * dr + di * di, length, grows) {
                     save!();
                 }
             }
             if let Some((step, length)) = skip {
-                (dr, di) = (
-                    step.a.0 * dr - step.a.1 * di + step.b.0 * dcr - step.b.1 * dci,
-                    step.a.0 * di + step.a.1 * dr + step.b.0 * dci + step.b.1 * dcr,
-                );
+                (dr, di) = step.a.apply((dr, di)).plus(step.b.apply(dc));
                 if TRACK_DERIVATIVE {
-                    (der_r, der_i) = (
-                        step.a.0 * der_r - step.a.1 * der_i + step.b.0,
-                        step.a.0 * der_i + step.a.1 * der_r + step.b.1,
-                    );
+                    derivative = step.a.after(derivative).plus(step.b);
                 }
                 if DETECT_INTERIOR && contraction.multiply(step.a) {
                     return Outcome::Interior;
@@ -351,11 +367,10 @@ impl ReferenceOrbit {
                 return Outcome::Escaped(Escape {
                     iterations: n,
                     norm_sqr,
-                    z: (zr, zi),
-                    derivative: (der_r, der_i),
+                    gradient: derivative.gradient((zr, zi)),
                 });
             }
-            if DETECT_INTERIOR && n > 0 && contraction.multiply((2.0 * zr, 2.0 * zi)) {
+            if DETECT_INTERIOR && n > 0 && contraction.multiply(M::slope((zr, zi))) {
                 return Outcome::Interior;
             }
             // An exactly repeated state means the orbit is periodic and can never escape
@@ -368,8 +383,7 @@ impl ReferenceOrbit {
                 next_checkpoint *= 2;
             }
             if TRACK_DERIVATIVE {
-                let (d2r, d2i) = (der_r * 2.0, der_i * 2.0);
-                (der_r, der_i) = (d2r * zr - d2i * zi + 1.0, d2r * zi + d2i * zr);
+                derivative = M::slope((zr, zi)).after(derivative).plus(Linear::ONE);
             }
 
             // Rebasing onto the start of the orbit avoids glitches with a single reference
@@ -377,11 +391,7 @@ impl ReferenceOrbit {
                 (dr, di) = (zr, zi);
                 m = 0;
             }
-            let (ref_r, ref_i) = orbit[m];
-            (dr, di) = (
-                2.0 * (ref_r * dr - ref_i * di) + (dr * dr - di * di) + dcr,
-                2.0 * (ref_r * di + ref_i * dr) + 2.0 * dr * di + dci,
-            );
+            (dr, di) = M::step(orbit[m], (dr, di)).plus(dc);
             m += 1;
             n += 1;
         }
@@ -392,29 +402,24 @@ impl ReferenceOrbit {
     }
 }
 
-/// The product of 2z along an orbit, from z_1: it shrinks towards zero only when the orbit is
-/// drawn into an attracting cycle, i.e. the point is inside the set.
+/// The product of the slopes along an orbit, from z_1: it shrinks towards zero only when the
+/// orbit is drawn into an attracting cycle, i.e. the point is inside the set.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Contraction(pub(crate) f64, pub(crate) f64);
+pub(crate) struct Contraction<L>(pub(crate) L);
 
-impl Contraction {
-    pub(crate) fn new() -> Self {
-        Self(1.0, 0.0)
-    }
-
-    /// Multiplies in `factor`, returning whether the orbit is now known to be interior.
-    pub(crate) fn multiply(&mut self, factor: (f64, f64)) -> bool {
-        let (r, i) = (
-            self.0 * factor.0 - self.1 * factor.1,
-            self.0 * factor.1 + self.1 * factor.0,
-        );
-        let norm_sqr = r * r + i * i;
+impl<L: Linear> Contraction<L> {
+    /// Multiplies in the slope of the next step, returning whether the orbit is now known to be
+    /// interior.
+    pub(crate) fn multiply(&mut self, slope: L) -> bool {
+        let product = slope.after(self.0);
+        let norm_sqr = product.norm_sqr();
         let scale = if norm_sqr > CONTRACTION_CAP * CONTRACTION_CAP {
-            CONTRACTION_CAP / norm_sqr.sqrt()
+            // Not the root of the square, which is infinite for skips past zoom 1e155
+            CONTRACTION_CAP / product.norm()
         } else {
             1.0
         };
-        (self.0, self.1) = (r * scale, i * scale);
+        self.0 = product.scale(scale);
         norm_sqr < INTERIOR_CONTRACTION * INTERIOR_CONTRACTION
     }
 }
@@ -427,6 +432,31 @@ pub(crate) fn fixed_to_f64(value: &BigInt, frac_bits: u32) -> f64 {
     let exponent = shift as i32 - frac_bits as i32;
     top * 2f64.powi(exponent / 2) * 2f64.powi(exponent - exponent / 2)
 }
+
+/// Points on the edge of each folded set, precise enough for zooms up to 1e45.
+#[cfg(test)]
+pub(crate) const DEEP_FOLDED: [(Formula, &str, &str); 4] = [
+    (
+        Formula::BurningShip,
+        "-1.7493678091167193217733933634275980622151612325282980201",
+        "-0.0062096834632717408110531122046844180263240240845342392",
+    ),
+    (
+        Formula::Tricorn,
+        "-1.1562688646647166385781065837295613083056012747296544698",
+        "0.0759941236487618643159279563737639451647292452336857477",
+    ),
+    (
+        Formula::Celtic,
+        "-1.2733292962590813723264704787758355932258125669308039498",
+        "-0.2091770901595274329269125795254851123795345490347035375",
+    ),
+    (
+        Formula::Buffalo,
+        "-1.1872171242324192662514086453322970657924843638573561459",
+        "0.0494905777876486610892099184938832585923840450599786001",
+    ),
+];
 
 #[cfg(test)]
 mod tests {
@@ -445,6 +475,7 @@ mod tests {
         let cr = view.center_x.offset(dx.into(), scale).to_fixed(frac_bits);
         let ci = view.center_y.offset(dy.into(), scale).to_fixed(frac_bits);
         let shift = frac_bits as usize;
+        let (real, imaginary) = view.formula.folds();
         let (mut zr, mut zi) = (BigInt::ZERO, BigInt::ZERO);
         for n in 0..max_iterations {
             let (r, i) = (fixed_to_f64(&zr, frac_bits), fixed_to_f64(&zi, frac_bits));
@@ -452,8 +483,8 @@ mod tests {
                 return Some(n);
             }
             let zri = (&zr * &zi) >> (shift - 1);
-            zr = ((&zr * &zr) >> shift) - ((&zi * &zi) >> shift) + &cr;
-            zi = zri + &ci;
+            zr = real.apply_exact(((&zr * &zr) >> shift) - ((&zi * &zi) >> shift)) + &cr;
+            zi = imaginary.apply_exact(zri) + &ci;
         }
         None
     }
@@ -516,6 +547,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e30.into(),
+            formula: Formula::Mandelbrot,
         };
         assert_matches_exact(&view, 24, 3000, 0);
     }
@@ -526,6 +558,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e100.into(),
+            formula: Formula::Mandelbrot,
         };
         assert_matches_exact(&view, 16, 3000, 0);
     }
@@ -537,6 +570,7 @@ mod tests {
             center_x: "0.2501".parse().unwrap(),
             center_y: "0".parse().unwrap(),
             zoom: 1e3.into(),
+            formula: Formula::Mandelbrot,
         };
         assert!(ReferenceOrbit::compute(&view, 2000, 1.0).len() < 2000);
         assert_matches_exact(&view, 24, 2000, 0);
@@ -548,6 +582,77 @@ mod tests {
         assert_matches_exact(&view, 24, 1500, 576 / 100);
     }
 
+    /// Like [`assert_matches_exact`], but lets chaotic pixels differ: those whose exact
+    /// iteration changes just as much when they move by about as much as rounding does.
+    fn assert_matches_exact_up_to_rounding(view: &Viewport, size: usize, max_iterations: usize) {
+        let orbit = ReferenceOrbit::compute(view, max_iterations, 1.0);
+        let pixel = view.width().to_f64() / size as f64;
+        let exact = |dx, dy| exact_escape(view, dx, dy, max_iterations);
+        let mut chaotic = [0, 0];
+        for i in 0..size * size {
+            // Off the middle of the view, where nudging would do nothing
+            let dx = ((i % size) as f64 - size as f64 / 2.0 + 0.3) * pixel;
+            let dy = ((i / size) as f64 - size as f64 / 2.0 + 0.4) * pixel;
+            let expected = exact(dx, dy);
+            let plain =
+                orbit.iterate::<true, false, false>(&mut Progress::start(), dx, dy, max_iterations);
+            let skipped =
+                orbit.iterate::<true, true, false>(&mut Progress::start(), dx, dy, max_iterations);
+            for (kind, (outcome, rounding)) in
+                [(plain, 1e-13), (skipped, 1e-5)].into_iter().enumerate()
+            {
+                let actual = iterations(outcome);
+                if actual == expected {
+                    continue;
+                }
+                let mut nudges = (1..=100).map(|k| {
+                    let (y, x) = (k as f64).sin_cos();
+                    let by = rounding * k as f64 / 100.0;
+                    exact(dx * (1.0 + x * by), dy * (1.0 + y * by))
+                });
+                assert!(
+                    nudges.any(|nudged| nudged != expected),
+                    "{} at zoom {}, pixel {i}: {actual:?}, not {expected:?}",
+                    view.formula,
+                    view.zoom
+                );
+                chaotic[kind] += 1;
+            }
+        }
+        eprintln!(
+            "{} at zoom {}: {chaotic:?} chaotic pixels differ",
+            view.formula, view.zoom
+        );
+    }
+
+    #[test]
+    fn folded_formulas_match_exact_iteration() {
+        for formula in Formula::ALL {
+            // Whole sets, whose points cross the creases all the time, and a part of the real
+            // axis, where the orbit stays on one
+            for (x, y, zoom) in [(-0.6, -0.4, 1.0), (-1.4, 0.0, 10.0)] {
+                let view = Viewport {
+                    formula,
+                    ..Viewport::from_f64(x, y, zoom)
+                };
+                assert_matches_exact_up_to_rounding(&view, 24, 500);
+            }
+        }
+    }
+
+    #[test]
+    fn folded_formulas_match_exact_iteration_at_deep_zoom() {
+        for (formula, x, y) in DEEP_FOLDED {
+            let view = Viewport {
+                center_x: x.parse().unwrap(),
+                center_y: y.parse().unwrap(),
+                zoom: 1e40.into(),
+                formula,
+            };
+            assert_matches_exact_up_to_rounding(&view, 16, 2000);
+        }
+    }
+
     #[test]
     fn repeating_orbits_stop_early_without_the_contraction_test() {
         let view = Viewport {
@@ -556,11 +661,20 @@ mod tests {
                 .unwrap(),
             center_y: "0".parse().unwrap(),
             zoom: 1e12.into(),
+            formula: Formula::Mandelbrot,
         };
         let orbit = ReferenceOrbit::compute(&view, 20000, 1.0);
         let outcome =
             orbit.iterate::<true, true, false>(&mut Progress::start(), 1e-13, -2e-13, 20000);
         assert!(matches!(outcome, Outcome::Interior));
+    }
+
+    #[test]
+    fn steep_skips_do_not_look_interior() {
+        let mut contraction = Contraction(Complex::ONE);
+        assert!(!contraction.multiply((1e200, -1e200)));
+        assert!(!contraction.multiply((0.5, 0.0)));
+        assert!((0..400).any(|_| contraction.multiply((0.5, 0.0))));
     }
 
     #[test]
@@ -594,6 +708,7 @@ mod tests {
                 .parse()
                 .unwrap(),
             zoom: zoom.into(),
+            formula: Formula::Mandelbrot,
         }
     }
 
@@ -636,6 +751,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e30.into(),
+            formula: Formula::Mandelbrot,
         };
         let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 1.0));
         for moved in [
@@ -679,6 +795,7 @@ mod tests {
         let view = seahorse(1e12);
         let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 0.5));
         let rebuilt = Arc::new(ReferenceOrbit::from_points(
+            view.formula,
             (view.center_x.clone(), view.center_y.clone()),
             orbit.frac_bits,
             orbit.reach,

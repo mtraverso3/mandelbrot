@@ -1,5 +1,7 @@
 //! Julia sets, small and fast enough to follow the pointer.
 
+use crate::Formula;
+use crate::formula::{Complex, Linear, Map, with_map};
 use crate::render::{ColorBands, ESCAPE_RADIUS_SQR, Escape, RenderOptions, Shading};
 use image::Rgb;
 
@@ -16,7 +18,17 @@ const CONTRACTED: f64 = 1e-20;
 
 /// The filled Julia set of the point (`cr`, `ci`) as RGBA, in the colors of `opts`. `size` is the
 /// picture's side in pixels, rounded up to an even number.
-pub fn render_julia(cr: f64, ci: f64, size: u32, opts: &RenderOptions) -> Vec<u8> {
+pub fn render_julia(
+    formula: Formula,
+    cr: f64,
+    ci: f64,
+    size: u32,
+    opts: &RenderOptions,
+) -> Vec<u8> {
+    with_map!(formula, M => render::<M>((cr, ci), size, opts))
+}
+
+fn render<M: Map>(c: Complex, size: u32, opts: &RenderOptions) -> Vec<u8> {
     let size = size.next_multiple_of(2) as usize;
     let bands = opts.drawn_bands(BANDS);
     let shader = opts.light.shader();
@@ -46,30 +58,29 @@ pub fn render_julia(cr: f64, ci: f64, size: u32, opts: &RenderOptions) -> Vec<u8
     let at = |i: usize| ((i as f64 + 0.5) / size as f64 - 0.5) * SPAN;
     // The set looks the same upside down, lit from the other side
     for (i, (pixel, opposite)) in top.iter_mut().zip(bottom.iter_mut().rev()).enumerate() {
-        let escape = escape(at(i % size), at(i / size), cr, ci, opts.max_iterations);
+        let escape = escape::<M>((at(i % size), at(i / size)), c, opts.max_iterations);
         pixel[..3].copy_from_slice(&color(escape.as_ref(), 1.0).0);
         opposite[..3].copy_from_slice(&color(escape.as_ref(), -1.0).0);
     }
     rgba
 }
 
-fn escape(mut zr: f64, mut zi: f64, cr: f64, ci: f64, max_iterations: usize) -> Option<Escape> {
-    let (mut dr, mut di) = (1.0f64, 0.0f64);
+fn escape<M: Map>(mut z: Complex, c: Complex, max_iterations: usize) -> Option<Escape> {
+    let mut derivative = M::Linear::ONE;
     for iterations in 0..max_iterations {
-        let (zr2, zi2) = (zr * zr, zi * zi);
+        let (zr2, zi2) = (z.0 * z.0, z.1 * z.1);
         if zr2 + zi2 > ESCAPE_RADIUS_SQR {
             return Some(Escape {
                 iterations,
                 norm_sqr: zr2 + zi2,
-                z: (zr, zi),
-                derivative: (dr, di),
+                gradient: derivative.gradient(z),
             });
         }
-        (dr, di) = (2.0 * (dr * zr - di * zi), 2.0 * (dr * zi + di * zr));
-        if dr * dr + di * di < CONTRACTED {
+        derivative = M::slope(z).after(derivative);
+        if derivative.norm_sqr() < CONTRACTED {
             return None;
         }
-        (zr, zi) = (zr2 - zi2 + cr, 2.0 * zr * zi + ci);
+        z = M::fold((zr2 - zi2, 2.0 * z.0 * z.1)).plus(c);
     }
     None
 }
@@ -77,6 +88,7 @@ fn escape(mut zr: f64, mut zi: f64, cr: f64, ci: f64, max_iterations: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formula::BurningShip;
 
     const RED: Rgb<u8> = Rgb([255, 0, 0]);
 
@@ -86,7 +98,7 @@ mod tests {
             interior: RED,
             ..RenderOptions::default()
         };
-        let rgba = render_julia(cr, ci, 100, &opts);
+        let rgba = render_julia(Formula::Mandelbrot, cr, ci, 100, &opts);
         assert_eq!(rgba.len(), 100 * 100 * 4);
         rgba.as_chunks::<4>()
             .0
@@ -120,11 +132,11 @@ mod tests {
             max_iterations: 100,
             ..RenderOptions::default()
         };
-        let rgba = render_julia(-0.8, 0.156, 64, &opts);
+        let rgba = render_julia(Formula::BurningShip, -0.8, 0.156, 64, &opts);
         let (pixels, _) = rgba.as_chunks::<4>();
         assert!(pixels.iter().eq(pixels.iter().rev()));
-        let one = escape(1.2, 0.7, -0.8, 0.156, 100).unwrap();
-        let other = escape(-1.2, -0.7, -0.8, 0.156, 100).unwrap();
+        let one = escape::<BurningShip>((1.2, 0.7), (-0.8, 0.156), 100).unwrap();
+        let other = escape::<BurningShip>((-1.2, -0.7), (-0.8, 0.156), 100).unwrap();
         assert_eq!(one.smooth_iterations(), other.smooth_iterations());
         assert_eq!(one.normal().0, -other.normal().0);
     }

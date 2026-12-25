@@ -3,8 +3,8 @@ mod gpu;
 mod supersample;
 
 use mandelbrot::{
-    ColorBands, Coordinate, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette, ReferenceOrbit,
-    RenderOptions, Renderer, Shading, Viewport, Zoom, parse_color,
+    ColorBands, Coordinate, Formula, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette,
+    ReferenceOrbit, RenderOptions, Renderer, Shading, Viewport, Zoom, parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -19,6 +19,7 @@ fn viewport(x: &str, y: &str, zoom: &str) -> Result<Viewport, JsError> {
         center_x: x.parse()?,
         center_y: y.parse()?,
         zoom: zoom.parse()?,
+        formula: Formula::Mandelbrot,
     })
 }
 
@@ -211,6 +212,7 @@ pub fn share_orbit(
     LAST.set(None);
     let points = copy_points(points);
     let orbit = ReferenceOrbit::from_points(
+        view.formula,
         (orbit_x.parse()?, orbit_y.parse()?),
         frac_bits,
         reach,
@@ -394,7 +396,11 @@ pub fn max_stops() -> usize {
 
 #[wasm_bindgen(js_name = presetNames)]
 pub fn preset_names() -> Vec<String> {
-    PRESETS.iter().map(|(name, ..)| name.to_string()).collect()
+    // The page cannot show the others yet
+    let shown = PRESETS
+        .iter()
+        .filter(|(_, formula, ..)| *formula == Formula::Mandelbrot);
+    shown.map(|(name, ..)| name.to_string()).collect()
 }
 
 /// `[center_x, center_y, zoom]`
@@ -436,7 +442,7 @@ pub fn render_julia(x: f64, y: f64, size: u32, coloring: Coloring) -> Vec<u8> {
     // Enough for a small picture, few enough to follow the pointer
     const MAX_ITERATIONS: u32 = 300;
     let opts = options(size, size, MAX_ITERATIONS, coloring.0);
-    mandelbrot::render_julia(x, y, size, &opts)
+    mandelbrot::render_julia(Formula::Mandelbrot, x, y, size, &opts)
 }
 
 /// The view of the nearest minibrot, `[center_x, center_y, zoom]`, for a view of `height / width`

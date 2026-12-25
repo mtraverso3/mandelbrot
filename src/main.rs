@@ -2,8 +2,8 @@ use clap::builder::PossibleValuesParser;
 use clap::{Args, Parser, Subcommand};
 use image::{ImageFormat, ImageResult, Rgb, RgbImage};
 use mandelbrot::{
-    Coordinate, Light, MAX_ZOOM, Outline, PRESETS, Palette, RenderOptions, Renderer, Shading,
-    Viewport, Zoom, downsample, parse_color, preset, render,
+    Coordinate, Formula, Light, MAX_ZOOM, Outline, PRESETS, Palette, RenderOptions, Renderer,
+    Shading, Viewport, Zoom, downsample, parse_color, preset, render,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -115,6 +115,10 @@ struct CustomArgs {
     /// Zoom factor, where 1 shows the whole set (up to 1e250)
     #[arg(short)]
     zoom: Zoom,
+
+    /// Which fractal the coordinates are in
+    #[arg(short, long, value_enum, default_value_t = Formula::Mandelbrot)]
+    fractal: Formula,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -308,6 +312,7 @@ fn main() -> ExitCode {
             center_x: args.x.clone(),
             center_y: args.y.clone(),
             zoom: args.zoom,
+            formula: args.fractal,
         },
     };
     if view.zoom > MAX_ZOOM {

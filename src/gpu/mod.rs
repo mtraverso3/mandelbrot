@@ -6,12 +6,10 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-use crate::PackedEscape;
-use crate::ReferenceOrbit;
-use crate::Zoom;
 use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
 };
+use crate::{Formula, PackedEscape, ReferenceOrbit, Zoom};
 use buffers::{Buffers, MAX_PASSES, Needs, Params, SLICE_STRIDE, Sample, Slice};
 #[cfg(target_arch = "wasm32")]
 pub use paint::GpuCanvas;
@@ -26,12 +24,20 @@ const WORKGROUP_SIZE: u32 = 8;
 const UNDECIDED: u32 = u32::MAX - 1;
 const INTERIOR: u32 = u32::MAX;
 
-const SHADER: &str = concat!(
-    include_str!("shaders/bindings.wgsl"),
-    include_str!("shaders/iterate.wgsl"),
-    include_str!("shaders/deep.wgsl"),
-    include_str!("shaders/color.wgsl"),
-);
+/// The iterate and color passes with one of the files that define linear maps.
+macro_rules! shader {
+    ($linear:literal) => {
+        concat!(
+            include_str!("shaders/bindings.wgsl"),
+            include_str!($linear),
+            include_str!("shaders/iterate.wgsl"),
+            include_str!("shaders/deep.wgsl"),
+            include_str!("shaders/color.wgsl"),
+        )
+    };
+}
+const SHADER: &str = shader!("shaders/complex.wgsl");
+const MATRIX_SHADER: &str = shader!("shaders/matrix.wgsl");
 
 /// How a render is split up, so buffers stay small and each submission stays well within the
 /// time the OS allows before it resets the GPU.
@@ -106,6 +112,7 @@ impl std::error::Error for GpuError {}
 /// Features compiled in or out of the iterate pass, like the CPU renderer's const generics.
 #[derive(Clone, Copy)]
 struct Variant {
+    formula: Formula,
     skip: bool,
     track_derivative: bool,
     deep: bool,
@@ -116,6 +123,7 @@ impl Variant {
     fn new(renderer: &Renderer) -> Self {
         let zoom = renderer.view().zoom;
         Self {
+            formula: renderer.view().formula,
             // As on the CPU, skipped blocks are only long enough to pay for their lookups
             // once perturbation is needed
             skip: zoom >= PERTURBATION_ZOOM,
@@ -125,6 +133,7 @@ impl Variant {
         }
     }
 
+    /// Among the variants of its formula.
     fn index(self) -> usize {
         [
             self.deep,
@@ -174,10 +183,12 @@ pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     module: wgpu::ShaderModule,
+    /// For formulas other than the Mandelbrot set's, built on first use.
+    matrix_module: OnceLock<wgpu::ShaderModule>,
     bind_group_layout: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
-    /// Built on first use, indexed by [`Variant::index`].
-    iterate: [OnceLock<wgpu::ComputePipeline>; 16],
+    /// Built on first use, indexed by formula and [`Variant::index`].
+    iterate: [[OnceLock<wgpu::ComputePipeline>; 16]; Formula::ALL.len()],
     color: wgpu::ComputePipeline,
     adapter_name: String,
     /// Those of the last render, unless one is running
@@ -217,10 +228,7 @@ impl GpuRenderer {
     }
 
     fn on(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mandelbrot"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
+        let module = shader_module(&device, SHADER);
 
         let storage = |read_only| wgpu::BufferBindingType::Storage { read_only };
         let types = [
@@ -263,6 +271,7 @@ impl GpuRenderer {
             device,
             queue,
             module,
+            matrix_module: OnceLock::new(),
             bind_group_layout,
             layout,
             iterate: Default::default(),
@@ -273,20 +282,24 @@ impl GpuRenderer {
     }
 
     fn iterate_pipeline(&self, variant: Variant) -> &wgpu::ComputePipeline {
-        self.iterate[variant.index()].get_or_init(|| {
-            let constants = [
+        let Variant { formula, .. } = variant;
+        self.iterate[formula as usize][variant.index()].get_or_init(|| {
+            let mut constants = vec![
                 ("SKIP", variant.skip as u8 as f64),
                 ("TRACK_DERIVATIVE", variant.track_derivative as u8 as f64),
                 ("DEEP", variant.deep as u8 as f64),
                 ("DETECT_INTERIOR", variant.detect_interior as u8 as f64),
             ];
-            compute_pipeline(
-                &self.device,
-                &self.layout,
-                &self.module,
-                "iterate",
-                &constants,
-            )
+            let module = if formula == Formula::Mandelbrot {
+                &self.module
+            } else {
+                let (real, imaginary) = formula.folds();
+                constants.push(("FOLD_REAL", real as u8 as f64));
+                constants.push(("FOLD_IMAGINARY", imaginary as u8 as f64));
+                self.matrix_module
+                    .get_or_init(|| shader_module(&self.device, MATRIX_SHADER))
+            };
+            compute_pipeline(&self.device, &self.layout, module, "iterate", &constants)
         })
     }
 
@@ -411,7 +424,13 @@ impl GpuRenderer {
                 },
             )
             .await?;
-        Ok(finished.then(|| Probe::new(&outcomes)))
+        Ok(finished.then(|| {
+            Probe::new(
+                &outcomes,
+                renderer.view().formula,
+                renderer.max_iterations(),
+            )
+        }))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -830,10 +849,16 @@ fn outcome(sample: &Sample) -> Outcome {
         iterations => Outcome::Escaped(Escape {
             iterations: iterations as usize,
             norm_sqr: sample.norm_sqr as f64,
-            z: (0.0, 0.0),
-            derivative: (1.0, 0.0),
+            gradient: (1.0, 0.0),
         }),
     }
+}
+
+fn shader_module(device: &wgpu::Device, source: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mandelbrot"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    })
 }
 
 fn compute_pipeline(

@@ -1,17 +1,20 @@
 //! Host-side mirrors of the shader's structs, and the buffers one render binds.
 
 use super::{GpuError, GpuRenderer, Output};
-use crate::ReferenceOrbit;
+use crate::bla::{self, AnyTable};
 use crate::color::MAX_STOPS;
+use crate::formula::{Complex, Linear, Matrix};
 use crate::perturbation::fixed_to_f64;
 use crate::render::{PERTURBATION_ZOOM, Renderer, Shading};
+use crate::{Formula, ReferenceOrbit};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use wgpu::BufferUsages as Usage;
 use wgpu::util::DeviceExt;
 
-/// Size of `State` in the shader.
-const STATE_SIZE: usize = 72;
+/// Size of `State` in the shader, with complex numbers and with matrices for linear maps.
+const COMPLEX_STATE_SIZE: usize = 72;
+const MATRIX_STATE_SIZE: usize = 88;
 /// More than any orbit that fits a buffer has.
 const MAX_SKIP_LEVELS: usize = 32;
 /// Iterate passes in one submission, at most.
@@ -74,10 +77,11 @@ impl Params {
             pixel_size: renderer.pixel_size() as f32,
             left: left as f32,
             top: top as f32,
-            bla_levels: orbit.bla().levels().len() as u32 + 1,
-            max_skip_radius_sqr: max_skip_radius_sqr(orbit),
+            bla_levels: orbit.bla().level_count() as u32 + 1,
+            max_skip_radius_sqr: orbit.bla().largest_radius_sqr() as f32,
             // As on the CPU, whose perturbation renderer has no such test
-            check_bulbs: (view.zoom < PERTURBATION_ZOOM) as u32,
+            check_bulbs: (view.formula == Formula::Mandelbrot && view.zoom < PERTURBATION_ZOOM)
+                as u32,
             normal_shading: (opts.shading == Shading::Normal) as u32,
             light: colors.light,
             inv_band_scale: colors.inv_band_scale,
@@ -122,17 +126,6 @@ fn bulb_terms(orbit: &ReferenceOrbit) -> ([f32; 4], [f32; 4]) {
     )
 }
 
-/// Blocks are never valid further out than their first half, so the largest radius on the
-/// lowest level bounds every skip.
-fn max_skip_radius_sqr(orbit: &ReferenceOrbit) -> f32 {
-    orbit.bla().levels().first().map_or(0.0, |level| {
-        level
-            .iter()
-            .map(|step| step.radius_sqr as f32)
-            .fold(0.0, f32::max)
-    })
-}
-
 /// `x` as an f32 mantissa and a power of two, for values past f32 range.
 fn split(x: f64) -> (f32, i32) {
     // Blocks whose coefficients overflowed have no radius, so are never used
@@ -143,11 +136,10 @@ fn split(x: f64) -> (f32, i32) {
     ((x / 2f64.powi(exponent)) as f32, exponent)
 }
 
-/// A complex number as an f32 mantissa pair sharing one power of two.
-fn split_complex((re, im): (f64, f64)) -> ([f32; 2], i32) {
-    let (_, exponent) = split(re.abs().max(im.abs()));
-    let scale = 2f64.powi(-exponent);
-    ([(re * scale) as f32, (im * scale) as f32], exponent)
+/// A linear map or complex number as f32 mantissas sharing one power of two.
+fn split_map<L: Uploaded>(map: L) -> (L::Entries, i32) {
+    let (_, exponent) = split(map.largest_entry());
+    (map.scale(2f64.powi(-exponent)).entries(), exponent)
 }
 
 #[repr(C)]
@@ -161,7 +153,7 @@ struct OrbitPoint {
 
 impl OrbitPoint {
     fn new(z: (f64, f64)) -> Self {
-        let (mantissa, exponent) = split_complex(z);
+        let (mantissa, exponent) = split_map(z);
         Self {
             z: [z.0 as f32, z.1 as f32],
             mantissa,
@@ -171,13 +163,45 @@ impl OrbitPoint {
     }
 }
 
-#[repr(C)]
+/// Linear maps as the shader takes them.
+trait Uploaded: Linear {
+    type Entries: Pod;
+    fn entries(self) -> Self::Entries;
+    fn largest_entry(self) -> f64;
+}
+
+impl Uploaded for Complex {
+    type Entries = [f32; 2];
+
+    fn entries(self) -> [f32; 2] {
+        [self.0 as f32, self.1 as f32]
+    }
+
+    fn largest_entry(self) -> f64 {
+        self.0.abs().max(self.1.abs())
+    }
+}
+
+impl Uploaded for Matrix {
+    type Entries = [[f32; 2]; 2];
+
+    fn entries(self) -> [[f32; 2]; 2] {
+        [self.0.entries(), self.1.entries()]
+    }
+
+    fn largest_entry(self) -> f64 {
+        self.0.largest_entry().max(self.1.largest_entry())
+    }
+}
+
+// Packed only so it can be generic: every field is made of 32-bit words
+#[repr(C, packed)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Step {
-    a: [f32; 2],
-    b: [f32; 2],
-    a_mantissa: [f32; 2],
-    b_mantissa: [f32; 2],
+struct Step<E> {
+    a: E,
+    b: E,
+    a_mantissa: E,
+    b_mantissa: E,
     a_exponent: i32,
     b_exponent: i32,
     radius_sqr: f32,
@@ -186,14 +210,14 @@ struct Step {
     _padding: u32,
 }
 
-impl Step {
-    fn new(step: &crate::bla::Step) -> Self {
-        let (a_mantissa, a_exponent) = split_complex(step.a);
-        let (b_mantissa, b_exponent) = split_complex(step.b);
+impl<E: Pod> Step<E> {
+    fn new<L: Uploaded<Entries = E>>(step: &bla::Step<L>) -> Self {
+        let (a_mantissa, a_exponent) = split_map(step.a);
+        let (b_mantissa, b_exponent) = split_map(step.b);
         let (radius_mantissa, radius_exponent) = split(step.radius_sqr.sqrt());
         Self {
-            a: [step.a.0 as f32, step.a.1 as f32],
-            b: [step.b.0 as f32, step.b.1 as f32],
+            a: step.a.entries(),
+            b: step.b.entries(),
             a_mantissa,
             b_mantissa,
             a_exponent,
@@ -204,6 +228,25 @@ impl Step {
             _padding: 0,
         }
     }
+}
+
+fn steps_size<L: Uploaded>(table: &bla::Table<L>, points: usize) -> usize {
+    let steps = table.levels_within(points).map(<[_]>::len);
+    steps.sum::<usize>() * size_of::<Step<L::Entries>>()
+}
+
+/// The steps, and where each level starts and its length.
+fn upload_steps<L: Uploaded>(
+    table: &bla::Table<L>,
+    points: usize,
+) -> (Vec<u8>, [[u32; 4]; MAX_SKIP_LEVELS]) {
+    let mut skips = [[0; 4]; MAX_SKIP_LEVELS];
+    let mut steps: Vec<Step<L::Entries>> = Vec::new();
+    for (skip, level) in skips[1..].iter_mut().zip(table.levels_within(points)) {
+        *skip = [steps.len() as u32, level.len() as u32, 0, 0];
+        steps.extend(level.iter().map(Step::new));
+    }
+    (bytemuck::pod_collect_to_vec(&steps), skips)
 }
 
 #[repr(C)]
@@ -244,6 +287,15 @@ pub(super) struct Needs {
     pub(super) pixels: usize,
 }
 
+impl Needs {
+    fn state_size(&self) -> usize {
+        match self.orbit.bla() {
+            AnyTable::Complex(_) => COMPLEX_STATE_SIZE,
+            AnyTable::Matrix(_) => MATRIX_STATE_SIZE,
+        }
+    }
+}
+
 /// The buffers one render binds. Whatever still fits is taken over by the next one.
 pub(super) struct Buffers {
     tables: Tables,
@@ -274,7 +326,7 @@ impl Buffers {
             Some(tables) => tables,
             None => Tables::new(gpu, needs)?,
         };
-        let targets = targets.unwrap_or_else(|| Targets::new(&gpu.device, needs.pixels));
+        let targets = targets.unwrap_or_else(|| Targets::new(&gpu.device, needs));
         let [a, b] = &targets.unfinished;
         let bind_groups = [(b, a), (a, b)]
             .map(|(unfinished, left_over)| bind(gpu, &tables, &targets, unfinished, left_over));
@@ -359,26 +411,27 @@ impl Tables {
         let device = &gpu.device;
         let points = orbit.points_within(needs.max_iterations);
         let len = points.len();
-        let table = orbit.bla().levels_within(len);
-        let uploaded = || table.clone().filter(|_| *skip);
         let limits = device.limits();
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        let largest = (len * size_of::<OrbitPoint>())
-            .max(uploaded().map(<[_]>::len).sum::<usize>() * size_of::<Step>());
+        // Bindings may not be empty, but renders that never skip read no step
+        let points_to_skip = if *skip { len } else { 0 };
+        let steps_size = match orbit.bla() {
+            AnyTable::Complex(table) => steps_size(table, points_to_skip),
+            AnyTable::Matrix(table) => steps_size(table, points_to_skip),
+        };
+        let largest = steps_size.max(len * size_of::<OrbitPoint>());
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
         let points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
-        let mut steps = Vec::new();
-        let mut skips = [[0; 4]; MAX_SKIP_LEVELS];
-        for (skip, level) in skips[1..].iter_mut().zip(uploaded()) {
-            *skip = [steps.len() as u32, level.len() as u32, 0, 0];
-            steps.extend(level.iter().map(Step::new));
-        }
+        let (mut steps, skips) = match orbit.bla() {
+            AnyTable::Complex(table) => upload_steps(table, points_to_skip),
+            AnyTable::Matrix(table) => upload_steps(table, points_to_skip),
+        };
         if steps.is_empty() {
-            steps.push(Step::zeroed());
+            steps.resize(size_of::<Step<[[f32; 2]; 2]>>(), 0);
         }
 
         let init = |label, contents: &[u8]| {
@@ -393,7 +446,7 @@ impl Tables {
             len,
             skip: *skip,
             points: init("orbit", bytemuck::cast_slice(&points)),
-            steps: init("bla", bytemuck::cast_slice(&steps)),
+            steps: init("bla", &steps),
             skips,
         })
     }
@@ -408,6 +461,7 @@ impl Tables {
 /// What a render writes, for bands of up to `capacity` pixels.
 pub(super) struct Targets {
     capacity: usize,
+    state_size: usize,
     pub(super) params: wgpu::Buffer,
     states: wgpu::Buffer,
     pub(super) samples: wgpu::Buffer,
@@ -429,10 +483,11 @@ free_on_drop!(
 
 impl Targets {
     fn meet(&self, needs: &Needs) -> bool {
-        self.capacity >= needs.pixels
+        self.capacity >= needs.pixels && self.state_size >= needs.state_size()
     }
 
-    fn new(device: &wgpu::Device, capacity: usize) -> Self {
+    fn new(device: &wgpu::Device, needs: &Needs) -> Self {
+        let (capacity, state_size) = (needs.pixels, needs.state_size());
         let buffer = |label, size: usize, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -448,12 +503,13 @@ impl Targets {
         let unfinished = || buffer("unfinished", UNFINISHED_HEADER + capacity * 4, list);
         Self {
             capacity,
+            state_size,
             params: buffer(
                 "params",
                 size_of::<Params>(),
                 Usage::UNIFORM | Usage::COPY_DST,
             ),
-            states: buffer("states", capacity * STATE_SIZE, Usage::STORAGE),
+            states: buffer("states", capacity * state_size, Usage::STORAGE),
             samples: buffer("samples", sample_size, Usage::STORAGE | Usage::COPY_SRC),
             pixels: buffer("pixels", colored_size, Usage::STORAGE | Usage::COPY_SRC),
             slices: buffer(

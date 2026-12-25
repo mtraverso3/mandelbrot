@@ -1,7 +1,8 @@
 use super::*;
+use crate::perturbation::DEEP_FOLDED;
 use crate::recolor::PACKED_INTERIOR;
 use crate::render::colorings;
-use crate::{RenderOptions, Shading, Viewport, Zoom, preset, render};
+use crate::{Formula, RenderOptions, Shading, Viewport, Zoom, preset, render};
 
 /// A renderer of its own for each test, on a device they share: the Vulkan loader can crash when
 /// one thread opens or closes a device while another uses its own.
@@ -93,7 +94,8 @@ fn assert_variant_close_to_exact(
     let flipped = pairs().filter(|(a, e)| a.is_some() != e.is_some()).count();
     let mismatches = pairs().filter(|(a, e)| a != e).count();
     eprintln!(
-        "zoom {}{}: {mismatches}/{} differ, {flipped} flipped",
+        "{} at zoom {}{}: {mismatches}/{} differ, {flipped} flipped",
+        view.formula,
         view.zoom,
         if variant.deep { " (deep)" } else { "" },
         expected.len()
@@ -135,6 +137,7 @@ fn deep_seahorse() -> Viewport {
             .parse()
             .unwrap(),
         zoom: 4.7374e16.into(),
+        formula: Formula::Mandelbrot,
     }
 }
 
@@ -240,6 +243,7 @@ fn misiurewicz_i(zoom: impl Into<Zoom>) -> Viewport {
         center_x: "0".parse().unwrap(),
         center_y: "1".parse().unwrap(),
         zoom: zoom.into(),
+        formula: Formula::Mandelbrot,
     }
 }
 
@@ -266,6 +270,7 @@ fn close_to_exact_around_deep_minibrots() {
             .parse()
             .unwrap(),
         zoom: 5.719660313152768e37.into(),
+        formula: Formula::Mandelbrot,
     };
     // Its texture is chaotic, but the minibrot's shape is not
     assert_close_to_exact(reported, 96000, 0.7);
@@ -273,6 +278,80 @@ fn close_to_exact_around_deep_minibrots() {
     for zoom in [1e8, 1e11, 1e14, 1e20, 1e50] {
         let minibrot = crate::find_minibrot(&misiurewicz_i(zoom), 0.75, 24000).unwrap();
         assert_close_to_exact(minibrot.view, 24000, 0.05);
+    }
+}
+
+/// Folds make for chaos nearly everywhere, so there every pixel that differs from exact iteration
+/// has to be one that does so too when it moves by about as much as f32 rounds.
+fn assert_exact_up_to_rounding(view: &Viewport, max_iterations: usize, force_deep: bool) {
+    const ROUNDING: f64 = 1e-4;
+    let gpu = gpu_renderer();
+    let opts = RenderOptions {
+        width: 95,
+        height: 63,
+        max_iterations,
+        shading: Shading::Normal,
+        ..RenderOptions::default()
+    };
+    let renderer = Renderer::new(view, &opts);
+    let mut variant = Variant::new(&renderer);
+    variant.deep |= force_deep;
+    let actual = escapes(&gpu, &renderer, variant);
+    let expected = exact_escapes(&renderer);
+    let orbit = ReferenceOrbit::compute(view, max_iterations, 1.0);
+    let pixel = renderer.pixel_size();
+    let mut chaotic = 0;
+    for (i, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+        if actual == expected {
+            continue;
+        }
+        let dx = ((i % 95) as f64 - 47.5) * pixel;
+        let dy = ((i / 95) as f64 - 31.5) * pixel;
+        let mut nudges = (1..=200).map(|k| {
+            let (y, x) = (k as f64).sin_cos();
+            let by = ROUNDING * k as f64 / 200.0;
+            orbit.escape_unskipped(dx * (1.0 + x * by), dy * (1.0 + y * by), max_iterations)
+        });
+        assert!(
+            nudges.any(|nudged| nudged != *expected),
+            "{} at zoom {}, pixel {i}: {actual:?}, not {expected:?}",
+            view.formula,
+            view.zoom
+        );
+        chaotic += 1;
+    }
+    eprintln!(
+        "{} at zoom {}: {chaotic}/{} pixels differ, all chaotic",
+        view.formula,
+        view.zoom,
+        expected.len()
+    );
+}
+
+#[test]
+fn folded_formulas_are_exact_up_to_rounding() {
+    for formula in Formula::ALL {
+        let view = Viewport {
+            formula,
+            ..Viewport::from_f64(-0.6, -0.4, 0.8)
+        };
+        assert_exact_up_to_rounding(&view, 1000, false);
+        assert_exact_up_to_rounding(&view, 1000, true);
+    }
+}
+
+#[test]
+fn folded_formulas_are_exact_up_to_rounding_at_deep_zoom() {
+    for (formula, x, y) in DEEP_FOLDED {
+        for zoom in [1e15, 1e40] {
+            let view = Viewport {
+                center_x: x.parse().unwrap(),
+                center_y: y.parse().unwrap(),
+                zoom: zoom.into(),
+                formula,
+            };
+            assert_exact_up_to_rounding(&view, 3000, false);
+        }
     }
 }
 
@@ -286,6 +365,7 @@ fn deep_path_close_to_exact_at_shallow_zoom() {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: "0".parse().unwrap(),
         zoom: 40.0.into(),
+        formula: Formula::Mandelbrot,
     };
     assert_deep_close_to_exact(nucleus, 3000, 0.01);
 }
@@ -297,6 +377,7 @@ fn deep_view_inside_a_minibrot_stays_interior() {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: format!("0.{}1", "0".repeat(44)).parse().unwrap(),
         zoom: 1e40.into(),
+        formula: Formula::Mandelbrot,
     };
     let opts = RenderOptions {
         width: 32,
@@ -388,6 +469,7 @@ fn auto_iterations_match_the_cpu() {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: "0".parse().unwrap(),
         zoom: zoom.into(),
+        formula: Formula::Mandelbrot,
     };
     for view in [
         preset("mandelbrot").unwrap(),
@@ -575,6 +657,7 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
                 center_x: x.parse().unwrap(),
                 center_y: y.parse().unwrap(),
                 zoom: zoom.into(),
+                formula: Formula::Mandelbrot,
             };
             let opts = RenderOptions {
                 width: 64,

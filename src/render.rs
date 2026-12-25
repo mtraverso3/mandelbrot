@@ -1,8 +1,9 @@
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
+use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::ReferenceOrbit;
 use crate::probe::Points;
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
-use crate::{Coordinate, Scaled, Zoom};
+use crate::{Coordinate, Formula, Scaled, Zoom};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ pub struct Viewport {
     pub center_x: Coordinate,
     pub center_y: Coordinate,
     pub zoom: Zoom,
+    pub formula: Formula,
 }
 
 impl Viewport {
@@ -20,6 +22,7 @@ impl Viewport {
             center_x: Coordinate::from_f64(center_x),
             center_y: Coordinate::from_f64(center_y),
             zoom: Zoom::from(zoom),
+            formula: Formula::default(),
         }
     }
 
@@ -36,6 +39,7 @@ impl Viewport {
             center_x: self.center_x.offset(width * dx.into(), scale),
             center_y: self.center_y.offset(width * dy.into(), scale),
             zoom: self.zoom,
+            formula: self.formula,
         }
     }
 
@@ -49,6 +53,7 @@ impl Viewport {
             center_x: self.center_x.offset(keep * dx.into(), scale),
             center_y: self.center_y.offset(keep * dy.into(), scale),
             zoom,
+            formula: self.formula,
         }
     }
 }
@@ -145,12 +150,12 @@ impl ColorBands {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Probe {
     spread: Option<Spread>,
-    /// Whether too many points neither escaped nor are known to be interior
+    /// Whether a higher iteration limit would tell more of the points apart
     undecided: bool,
 }
 
 impl Probe {
-    pub(crate) fn new(outcomes: &[Outcome]) -> Self {
+    pub(crate) fn new(outcomes: &[Outcome], formula: Formula, max_iterations: usize) -> Self {
         let mut smooth: Vec<f64> = outcomes
             .iter()
             .filter_map(|outcome| match outcome {
@@ -158,13 +163,20 @@ impl Probe {
                 _ => None,
             })
             .collect();
+        let many = |count: usize| count as f64 > UNDECIDED_FRACTION * outcomes.len() as f64;
         let undecided = outcomes
             .iter()
             .filter(|outcome| matches!(outcome, Outcome::Undecided))
             .count();
+        // Folded fractals hold points that wander forever without settling, which no limit
+        // decides. Once hardly any point still escapes late, the undecided ones are likely those.
+        let late = smooth.iter().filter(|&&n| n > max_iterations as f64 / 4.0);
+        let wandering = formula != Formula::Mandelbrot
+            && smooth.len() >= MIN_PROBE_ESCAPES
+            && !many(late.count());
         Self {
             spread: Spread::of(&mut smooth),
-            undecided: undecided as f64 > UNDECIDED_FRACTION * outcomes.len() as f64,
+            undecided: many(undecided) && !wandering,
         }
     }
 
@@ -353,7 +365,7 @@ impl Renderer {
                 .and_then(|points| points.with_orbit(renderer.orbit.as_ref()));
             let points = points.insert(followed.unwrap_or_else(|| renderer.probe_points()));
             points.follow(opts.max_iterations);
-            Probe::new(&points.outcomes)
+            Probe::new(&points.outcomes, view.formula, opts.max_iterations)
         });
         renderer.set_probe(probe, bands);
         renderer
@@ -445,7 +457,10 @@ impl Renderer {
         let (center_x, center_y) = (self.frame.center_x, self.frame.center_y);
         match &self.orbit {
             Some(orbit) => Points::perturbed(orbit.clone(), offsets),
-            None => Points::direct(offsets.map(|(dx, dy)| (center_x + dx, center_y + dy))),
+            None => Points::direct(
+                self.view.formula,
+                offsets.map(|(dx, dy)| (center_x + dx, center_y + dy)),
+            ),
         }
     }
 
@@ -542,7 +557,9 @@ impl Renderer {
         pixel: impl Fn(Option<&Escape>) -> T + Sync,
     ) {
         match &self.orbit {
-            None => self.map_direct::<TRACK_DERIVATIVE, T>(first_row, rows, pixel),
+            None => with_map!(self.view.formula, M => {
+                self.map_direct::<M, TRACK_DERIVATIVE, T>(first_row, rows, pixel)
+            }),
             Some(orbit) => self.map_perturbed::<TRACK_DERIVATIVE, T>(orbit, first_row, rows, pixel),
         }
     }
@@ -550,14 +567,21 @@ impl Renderer {
     /// Colors arbitrary points, in pixels from the image's top left.
     pub fn render_points(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
         match (self.opts.tracks_derivative(), &self.orbit) {
-            (false, None) => self.points_direct::<false>(points),
-            (true, None) => self.points_direct::<true>(points),
+            (false, None) => {
+                with_map!(self.view.formula, M => self.points_direct::<M, false>(points))
+            }
+            (true, None) => {
+                with_map!(self.view.formula, M => self.points_direct::<M, true>(points))
+            }
             (false, Some(orbit)) => self.points_perturbed::<false>(orbit, points),
             (true, Some(orbit)) => self.points_perturbed::<true>(orbit, points),
         }
     }
 
-    fn points_direct<const TRACK_DERIVATIVE: bool>(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
+    fn points_direct<M: Map, const TRACK_DERIVATIVE: bool>(
+        &self,
+        points: &[[f32; 2]],
+    ) -> Vec<[u8; 3]> {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
         points
@@ -565,7 +589,7 @@ impl Renderer {
             .flat_map_iter(|chunk| {
                 let lane = |i: usize| chunk[i.min(chunk.len() - 1)];
                 let c = std::array::from_fn(|i| frame.point(lane(i)));
-                let escapes = escape_lanes::<TRACK_DERIVATIVE>(
+                let escapes = escape_lanes::<M, TRACK_DERIVATIVE>(
                     &c.map(|c| c.0),
                     &c.map(|c| c.1),
                     max_iterations,
@@ -593,7 +617,7 @@ impl Renderer {
             .collect()
     }
 
-    fn map_direct<const TRACK_DERIVATIVE: bool, T: Send>(
+    fn map_direct<M: Map, const TRACK_DERIVATIVE: bool, T: Send>(
         &self,
         first_row: u32,
         rows: &mut [T],
@@ -608,7 +632,7 @@ impl Renderer {
                 for (block, pixels) in row.chunks_mut(LANES).enumerate() {
                     let cr = std::array::from_fn(|lane| frame.real(block * LANES + lane));
                     let escapes =
-                        escape_lanes::<TRACK_DERIVATIVE>(&cr, &[ci; LANES], max_iterations);
+                        escape_lanes::<M, TRACK_DERIVATIVE>(&cr, &[ci; LANES], max_iterations);
                     for (out, escape) in pixels.iter_mut().zip(&escapes) {
                         *out = pixel(escape.as_ref());
                     }
@@ -822,8 +846,8 @@ pub(crate) enum Outcome {
 pub(crate) struct Escape {
     pub(crate) iterations: usize,
     pub(crate) norm_sqr: f64,
-    pub(crate) z: (f64, f64),
-    pub(crate) derivative: (f64, f64),
+    /// How |z| changes as c moves, if the derivative was tracked.
+    pub(crate) gradient: Complex,
 }
 
 impl Escape {
@@ -834,19 +858,15 @@ impl Escape {
     }
 
     pub(crate) fn normal(&self) -> (f64, f64) {
-        let (zr, zi) = self.z;
-        let (dr, di) = rescale(self.derivative);
-        let der_norm_sqr = dr * dr + di * di;
-        let ur = (zr * dr + zi * di) / der_norm_sqr;
-        let ui = (zi * dr - zr * di) / der_norm_sqr;
-        let length = ur.hypot(ui);
-        (ur / length, ui / length)
+        let (x, y) = rescale(self.gradient);
+        let length = x.hypot(y);
+        (x / length, y / length)
     }
 
     /// The estimated distance to the set.
     pub(crate) fn distance(&self) -> f64 {
         let modulus = self.norm_sqr.sqrt();
-        modulus * modulus.ln() / self.derivative.0.hypot(self.derivative.1)
+        modulus * modulus.ln() / self.gradient.norm()
     }
 }
 
@@ -868,28 +888,31 @@ struct Block {
     ci: Lanes,
     zr: Lanes,
     zi: Lanes,
-    dr: Lanes,
-    di: Lanes,
+    // The derivatives by the real and, unless the formula is analytic, the imaginary part of c
+    by_cr: (Lanes, Lanes),
+    by_ci: (Lanes, Lanes),
     checkpoint_r: Lanes,
     checkpoint_i: Lanes,
     active: usize,
 }
 
 impl Block {
-    fn new(cr: &Lanes, ci: &Lanes) -> Self {
+    fn new<M: Map>(cr: &Lanes, ci: &Lanes) -> Self {
         let mut block = Self {
             cr: *cr,
             ci: *ci,
             zr: [0.0; LANES],
             zi: [0.0; LANES],
-            dr: [1.0; LANES],
-            di: [0.0; LANES],
+            by_cr: ([1.0; LANES], [0.0; LANES]),
+            by_ci: ([0.0; LANES], [1.0; LANES]),
             checkpoint_r: [0.0; LANES],
             checkpoint_i: [0.0; LANES],
             active: LANES,
         };
         for lane in 0..LANES {
-            if in_main_cardioid_or_bulb(block.cr[lane], block.ci[lane]) {
+            if M::FORMULA == Formula::Mandelbrot
+                && in_main_cardioid_or_bulb(block.cr[lane], block.ci[lane])
+            {
                 block.retire(lane);
             }
         }
@@ -907,6 +930,35 @@ impl Block {
         self.active -= 1;
     }
 
+    /// A derivative after the next step, but for what c adds. Whole lanes at a time, as the
+    /// compiler only vectorizes half of it otherwise.
+    #[inline(always)]
+    fn follow<M: Map>(&self, (dr, di): &(Lanes, Lanes)) -> (Lanes, Lanes) {
+        let Self { zr, zi, .. } = self;
+        let twice = |lanes: &Lanes| lanes.map(|d| d * 2.0);
+        let (dr2, di2) = (twice(dr), twice(di));
+        let real = std::array::from_fn(|i| {
+            let slope = M::REAL.slope(zr[i] * zr[i] - zi[i] * zi[i]);
+            slope * (dr2[i] * zr[i] - di2[i] * zi[i])
+        });
+        let imaginary = std::array::from_fn(|i| {
+            let slope = M::IMAGINARY.slope(zr[i] * zi[i]);
+            slope * (dr2[i] * zi[i] + di2[i] * zr[i])
+        });
+        (real, imaginary)
+    }
+
+    fn gradient<M: Map>(&self, lane: usize) -> Complex {
+        let z = (self.zr[lane], self.zi[lane]);
+        let [by_cr, by_ci] =
+            [&self.by_cr, &self.by_ci].map(|(real, imaginary)| (real[lane], imaginary[lane]));
+        if M::FORMULA == Formula::Mandelbrot {
+            by_cr.gradient(z)
+        } else {
+            Matrix(by_cr, by_ci).gradient(z)
+        }
+    }
+
     fn is_active(&self, lane: usize) -> bool {
         !self.checkpoint_r[lane].is_nan()
     }
@@ -916,13 +968,13 @@ impl Block {
     }
 }
 
-pub(crate) fn escape_lanes<const TRACK_DERIVATIVE: bool>(
+pub(crate) fn escape_lanes<M: Map, const TRACK_DERIVATIVE: bool>(
     cr: &Lanes,
     ci: &Lanes,
     max_iterations: usize,
 ) -> [Option<Escape>; LANES] {
     let mut escapes = [None; LANES];
-    let mut b = Block::new(cr, ci);
+    let mut b = Block::new::<M>(cr, ci);
     let mut next_checkpoint = CYCLE_CHECK_START;
 
     for n in 0..max_iterations {
@@ -939,8 +991,7 @@ pub(crate) fn escape_lanes<const TRACK_DERIVATIVE: bool>(
                     escapes[lane] = Some(Escape {
                         iterations: n,
                         norm_sqr: norm_sqr[lane],
-                        z: (b.zr[lane], b.zi[lane]),
-                        derivative: (b.dr[lane], b.di[lane]),
+                        gradient: b.gradient::<M>(lane),
                     });
                     b.retire(lane);
                     (zr2[lane], zi2[lane]) = (0.0, 0.0);
@@ -949,16 +1000,18 @@ pub(crate) fn escape_lanes<const TRACK_DERIVATIVE: bool>(
         }
 
         if TRACK_DERIVATIVE {
-            for i in 0..LANES {
-                let (dr2, di2) = (b.dr[i] * 2.0, b.di[i] * 2.0);
-                b.dr[i] = dr2 * b.zr[i] - di2 * b.zi[i] + 1.0;
-                b.di[i] = dr2 * b.zi[i] + di2 * b.zr[i];
+            b.by_cr = b.follow::<M>(&b.by_cr);
+            b.by_cr.0 = b.by_cr.0.map(|dr| dr + 1.0);
+            if M::FORMULA != Formula::Mandelbrot {
+                b.by_ci = b.follow::<M>(&b.by_ci);
+                b.by_ci.1 = b.by_ci.1.map(|di| di + 1.0);
             }
         }
         for i in 0..LANES {
-            let zi = b.zr[i] * b.zi[i] + b.zi[i] * b.zr[i] + b.ci[i];
-            b.zr[i] = zr2[i] - zi2[i] + b.cr[i];
-            b.zi[i] = zi;
+            let zri = b.zr[i] * b.zi[i] + b.zi[i] * b.zr[i];
+            let (re, im) = M::fold((zr2[i] - zi2[i], zri));
+            b.zr[i] = re + b.cr[i];
+            b.zi[i] = im + b.ci[i];
         }
 
         // An exactly repeated state means the orbit is periodic and can never escape.
@@ -1023,14 +1076,23 @@ pub(crate) fn colorings(opts: RenderOptions) -> Vec<RenderOptions> {
 mod tests {
     use super::*;
 
-    fn reference_escape(cr: f64, ci: f64, max_iterations: usize) -> Option<(usize, f64)> {
+    fn reference_escape(
+        formula: Formula,
+        cr: f64,
+        ci: f64,
+        max_iterations: usize,
+    ) -> Option<(usize, f64)> {
+        let (real, imaginary) = formula.folds();
         let (mut zr, mut zi) = (0.0f64, 0.0f64);
         for n in 0..max_iterations {
             let norm_sqr = zr * zr + zi * zi;
             if norm_sqr > ESCAPE_RADIUS_SQR {
                 return Some((n, norm_sqr));
             }
-            (zr, zi) = (zr * zr - zi * zi + cr, zr * zi + zi * zr + ci);
+            (zr, zi) = (
+                real.apply(zr * zr - zi * zi) + cr,
+                imaginary.apply(zr * zi + zi * zr) + ci,
+            );
         }
         None
     }
@@ -1048,10 +1110,13 @@ mod tests {
             let ci = frame.imag(y);
             for x0 in (0..width as usize).step_by(LANES) {
                 let cr = std::array::from_fn(|lane| frame.real(x0 + lane));
-                let escapes = escape_lanes::<true>(&cr, &[ci; LANES], opts.max_iterations);
+                let escapes = with_map!(view.formula, M => {
+                    escape_lanes::<M, true>(&cr, &[ci; LANES], opts.max_iterations)
+                });
                 for (lane, escape) in escapes.iter().enumerate() {
                     let actual = escape.map(|e| (e.iterations, e.norm_sqr));
-                    let expected = reference_escape(cr[lane], ci, opts.max_iterations);
+                    let expected =
+                        reference_escape(view.formula, cr[lane], ci, opts.max_iterations);
                     assert_eq!(actual, expected, "pixel ({}, {y})", x0 + lane);
                 }
             }
@@ -1061,6 +1126,55 @@ mod tests {
     #[test]
     fn lanes_match_scalar_iteration_on_full_view() {
         assert_matches_reference(Viewport::from_f64(-0.75, 0.0, 1.0), 67, 53);
+    }
+
+    #[test]
+    fn lanes_match_scalar_iteration_of_folded_formulas() {
+        for formula in Formula::ALL {
+            let view = Viewport {
+                formula,
+                ..Viewport::from_f64(-0.5, -0.3, 0.9)
+            };
+            assert_matches_reference(view, 67, 53);
+        }
+    }
+
+    /// The gradient a render tracks against how |z| really changes.
+    #[test]
+    fn gradients_follow_the_folds() {
+        const STEP: f64 = 1e-8;
+        for formula in Formula::ALL {
+            let mut checked = 0;
+            for i in 0..400 {
+                let c = (-1.9 + 0.13 * (i % 20) as f64, -1.3 + 0.13 * (i / 20) as f64);
+                let escape = |x: f64, y: f64| {
+                    let (cr, ci) = ([x; LANES], [y; LANES]);
+                    with_map!(formula, M => escape_lanes::<M, true>(&cr, &ci, 30)[0])
+                };
+                let (Some(at), Some(right), Some(below)) = (
+                    escape(c.0, c.1),
+                    escape(c.0 + STEP, c.1),
+                    escape(c.0, c.1 + STEP),
+                ) else {
+                    continue;
+                };
+                // Steps are too coarse where neighbors part ways
+                if at.gradient.norm() > 1e4 {
+                    continue;
+                }
+                let size = at.norm_sqr.sqrt();
+                let slope = |to: Escape| (to.norm_sqr.sqrt() - size) / STEP;
+                let expected = (slope(right), slope(below));
+                let off = (expected.0 - at.gradient.0, expected.1 - at.gradient.1);
+                assert!(
+                    off.norm() < 1e-2 * at.gradient.norm(),
+                    "{formula} at {c:?}: {:?}, not {expected:?}",
+                    at.gradient
+                );
+                checked += 1;
+            }
+            assert!(checked > 50);
+        }
     }
 
     #[test]
@@ -1079,7 +1193,7 @@ mod tests {
             (-1.1, 0.1),
         ] {
             assert!(in_main_cardioid_or_bulb(cr, ci));
-            assert_eq!(reference_escape(cr, ci, 5000), None);
+            assert_eq!(reference_escape(Formula::Mandelbrot, cr, ci, 5000), None);
         }
         for (cr, ci) in [(0.3, 0.0), (-0.75, 0.2), (-1.3, 0.0), (0.0, 1.0)] {
             assert!(!in_main_cardioid_or_bulb(cr, ci));
@@ -1336,6 +1450,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e40.into(),
+            formula: Formula::Mandelbrot,
         };
         let full = RenderOptions {
             width: 800,
@@ -1366,6 +1481,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e20.into(),
+            formula: Formula::Mandelbrot,
         };
         let opts = RenderOptions {
             width: 64,
@@ -1402,6 +1518,7 @@ mod tests {
                 .parse()
                 .unwrap(),
             zoom: 4.7374e16.into(),
+            formula: Formula::Mandelbrot,
         };
         let shallow = crate::preset("mini-mandelbrot").unwrap();
         for view in [shallow, deep] {
@@ -1457,6 +1574,7 @@ mod tests {
         let orbit = original.reference_orbit().unwrap();
         let (x, y) = orbit.center();
         let orbit = ReferenceOrbit::from_points(
+            view.formula,
             (x.clone(), y.clone()),
             orbit.frac_bits(),
             orbit.reach(),
@@ -1478,6 +1596,7 @@ mod tests {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
             zoom: 1e40.into(),
+            formula: Formula::Mandelbrot,
         };
         assert_eq!(auto_iterations(&dendrite, 400, 300), 1500);
         let minibrot = auto_iterations(
@@ -1489,6 +1608,14 @@ mod tests {
             (24000..=MAX_AUTO_ITERATIONS).contains(&minibrot),
             "{minibrot}"
         );
+    }
+
+    #[test]
+    fn points_that_wander_forever_do_not_raise_the_limit() {
+        for formula in Formula::ALL {
+            let whole = crate::preset(formula.name()).unwrap();
+            assert_eq!(auto_iterations(&whole, 400, 300), 1500, "{formula}");
+        }
     }
 
     #[test]

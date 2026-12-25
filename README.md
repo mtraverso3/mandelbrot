@@ -12,6 +12,7 @@ Interactive web explorer at: https://mandelbrot.mtraverso.net/
 
 
 ## Features
+- The Mandelbrot set and its relatives: Burning Ship, Tricorn, Celtic and Buffalo
 - Preset locations or custom coordinates
 - Deep zoom down to 10²⁵⁰, using perturbation theory past the limits of 64-bit floats
 - Automatic iteration limits, normal-map or flat shading, and optional antialiasing
@@ -39,6 +40,9 @@ mandelbrot custom -x -0.75 -y 0.0 -z 1.0
 mandelbrot custom -x -1.24949889563508492587065068503213228909045011806661 \
     -y 0.03033300303590165779311010118330780526875599532123 -z 4.7e16 --iterations auto
 
+# Another fractal
+mandelbrot custom --fractal burning-ship -x -1.755 -y -0.03 -z 40
+
 # In another palette
 mandelbrot --palette sunset preset -l spirals
 
@@ -54,8 +58,10 @@ Run `mandelbrot --help` for all options, including image size, shading, palette 
 ## How It Works
 Deep views are rendered with perturbation theory: one reference orbit is computed at high
 precision, and every pixel iterates only its small offset from it in ordinary floats, skipping
-ahead with a series approximation. On the GPU the pixels run in parallel, with offsets past the
-range of 32-bit floats carried with a separate exponent.
+ahead with a series approximation. The other fractals fold the plane in
+each step, so there the approximation multiplies by matrices instead of complex numbers. On the GPU
+the pixels run in parallel, with offsets past the range of 32-bit floats carried with a separate
+exponent.
 
 ## Web Viewer
 [mandelbrot.mtraverso.net](https://mandelbrot.mtraverso.net) runs the same renderer compiled to

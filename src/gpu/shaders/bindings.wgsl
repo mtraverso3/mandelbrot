@@ -1,4 +1,5 @@
-// Declarations shared by the iterate and color passes, which are compiled as one module
+// Declarations shared by the iterate and color passes, which are compiled as one module, along with
+// either complex.wgsl or matrix.wgsl, depending on the formula
 
 struct Params {
     width: u32,
@@ -60,10 +61,10 @@ struct OrbitPoint {
 }
 
 struct Step {
-    a: vec2<f32>,
-    b: vec2<f32>,
-    a_mantissa: vec2<f32>,
-    b_mantissa: vec2<f32>,
+    a: Linear,
+    b: Linear,
+    a_mantissa: Linear,
+    b_mantissa: Linear,
     a_exponent: i32,
     b_exponent: i32,
     radius_sqr: f32,
@@ -74,10 +75,10 @@ struct Step {
 // The derivative is kept as mantissa * 2^exponent to stay within f32 range. So are delta, while delta_exponent is negative, and the contraction.
 struct State {
     delta: vec2<f32>,
-    derivative: vec2<f32>,
+    derivative: Linear,
     checkpoint_reference: vec2<f32>,
     checkpoint_delta: vec2<f32>,
-    contraction: vec2<f32>,
+    contraction: Linear,
     exponent: i32,
     delta_exponent: i32,
     contraction_exponent: i32,
