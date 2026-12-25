@@ -15,8 +15,38 @@ const MAX_SHIFT: f64 = 0.5;
 /// it also serves the next moves. Tables of up to several times the reach skip just as much.
 const SPARE_REACH: f64 = 4.0;
 const MAX_SPARE_REACH: f64 = 16.0;
-const INTERIOR_CONTRACTION: f64 = 1e-6;
-const CONTRACTION_CAP: f64 = 1e100;
+pub(crate) const INTERIOR_CONTRACTION: f64 = 1e-6;
+pub(crate) const CONTRACTION_CAP: f64 = 1e100;
+
+/// How far a point has been iterated, to go on from there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Progress {
+    delta: (f64, f64),
+    derivative: (f64, f64),
+    contraction: Contraction,
+    checkpoint: (f64, f64, f64, f64),
+    next_checkpoint: usize,
+    /// Index into the reference orbit
+    m: usize,
+    n: usize,
+    /// Whether a higher iteration limit can change what became of the point
+    open: bool,
+}
+
+impl Progress {
+    pub(crate) fn start() -> Self {
+        Self {
+            delta: (0.0, 0.0),
+            derivative: (1.0, 0.0),
+            contraction: Contraction::new(),
+            checkpoint: (f64::NAN, f64::NAN, f64::NAN, f64::NAN),
+            next_checkpoint: CYCLE_CHECK_START,
+            m: 0,
+            n: 0,
+            open: true,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct ReferenceOrbit {
@@ -205,7 +235,8 @@ impl ReferenceOrbit {
         dci: f64,
         max_iterations: usize,
     ) -> Option<Escape> {
-        match self.iterate::<TRACK_DERIVATIVE, true, false>(dcr, dci, max_iterations) {
+        let start = &mut Progress::start();
+        match self.iterate::<TRACK_DERIVATIVE, true, false>(start, dcr, dci, max_iterations) {
             Outcome::Escaped(escape) => Some(escape),
             _ => None,
         }
@@ -218,36 +249,81 @@ impl ReferenceOrbit {
         dci: f64,
         max_iterations: usize,
     ) -> Option<usize> {
-        match self.iterate::<false, false, false>(dcr, dci, max_iterations) {
+        let start = &mut Progress::start();
+        match self.iterate::<false, false, false>(start, dcr, dci, max_iterations) {
             Outcome::Escaped(escape) => Some(escape.iterations),
             _ => None,
         }
     }
 
-    pub(crate) fn classify(&self, dcr: f64, dci: f64, max_iterations: usize) -> Outcome {
-        self.iterate::<false, true, true>(dcr, dci, max_iterations)
+    /// What becomes of a point by `max_iterations`, going on from `progress`. Also returns where a
+    /// higher limit has to go on from for exactly the outcome it would have from the start, if
+    /// it can change the outcome.
+    pub(crate) fn classify(
+        &self,
+        mut progress: Progress,
+        dcr: f64,
+        dci: f64,
+        max_iterations: usize,
+    ) -> (Outcome, Option<Progress>) {
+        progress.open = false;
+        let outcome = self.iterate::<false, true, true>(&mut progress, dcr, dci, max_iterations);
+        (outcome, progress.open.then_some(progress))
+    }
+
+    /// Whether progress made with `other` holds with this orbit, which may go on further.
+    pub(crate) fn continues(&self, other: &Self) -> bool {
+        self.center() == other.center()
+            && self.frac_bits == other.frac_bits
+            && self.reach == other.reach
+            && self.points.len() >= other.points.len()
     }
 
     fn iterate<const TRACK_DERIVATIVE: bool, const SKIP: bool, const DETECT_INTERIOR: bool>(
         &self,
+        progress: &mut Progress,
         dcr: f64,
         dci: f64,
         max_iterations: usize,
     ) -> Outcome {
         let orbit = &self.points;
         let last = orbit.len() - 1;
-        let (mut dr, mut di) = (0.0f64, 0.0f64);
-        let (mut der_r, mut der_i) = (1.0f64, 0.0f64);
-        let mut contraction = Contraction::new();
-        let mut checkpoint = (f64::NAN, f64::NAN, f64::NAN, f64::NAN);
-        let mut next_checkpoint = CYCLE_CHECK_START;
-        let mut m = 0;
-        let mut n = 0;
+        let Progress {
+            delta: (mut dr, mut di),
+            derivative: (mut der_r, mut der_i),
+            mut contraction,
+            mut checkpoint,
+            mut next_checkpoint,
+            mut m,
+            mut n,
+            ..
+        } = *progress;
+        let grows = DETECT_INTERIOR && !has_escaped(orbit);
+        macro_rules! save {
+            () => {
+                *progress = Progress {
+                    delta: (dr, di),
+                    derivative: (der_r, der_i),
+                    contraction,
+                    checkpoint,
+                    next_checkpoint,
+                    m,
+                    n,
+                    open: true,
+                }
+            };
+        }
 
         while n < max_iterations {
             let skip = SKIP
                 .then(|| self.bla.lookup(m, dr * dr + di * di, max_iterations - n))
                 .flatten();
+            if DETECT_INTERIOR && !progress.open {
+                let length = skip.map_or(0, |(_, length)| length);
+                if self.bla.cut_short(m, dr * dr + di * di, length, grows) {
+                    save!();
+                }
+            }
             if let Some((step, length)) = skip {
                 (dr, di) = (
                     step.a.0 * dr - step.a.1 * di + step.b.0 * dcr - step.b.1 * dci,
@@ -309,13 +385,17 @@ impl ReferenceOrbit {
             m += 1;
             n += 1;
         }
+        if DETECT_INTERIOR && !progress.open {
+            save!();
+        }
         Outcome::Undecided
     }
 }
 
 /// The product of 2z along an orbit, from z_1: it shrinks towards zero only when the orbit is
 /// drawn into an attracting cycle, i.e. the point is inside the set.
-pub(crate) struct Contraction(f64, f64);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Contraction(pub(crate) f64, pub(crate) f64);
 
 impl Contraction {
     pub(crate) fn new() -> Self {
@@ -393,11 +473,22 @@ mod tests {
                 let dx = (x as f64 - size as f64 / 2.0) * pixel;
                 let dy = (y as f64 - size as f64 / 2.0) * pixel;
                 let exact = exact_escape(view, dx, dy, max_iterations);
-                let plain = iterations(orbit.iterate::<true, false, false>(dx, dy, max_iterations));
-                let skipped =
-                    iterations(orbit.iterate::<true, true, false>(dx, dy, max_iterations));
+                let plain = iterations(orbit.iterate::<true, false, false>(
+                    &mut Progress::start(),
+                    dx,
+                    dy,
+                    max_iterations,
+                ));
+                let skipped = iterations(orbit.iterate::<true, true, false>(
+                    &mut Progress::start(),
+                    dx,
+                    dy,
+                    max_iterations,
+                ));
                 assert_eq!(plain, exact, "pixel ({x}, {y})");
-                if let Outcome::Interior = orbit.classify(dx, dy, max_iterations) {
+                if let (Outcome::Interior, _) =
+                    orbit.classify(Progress::start(), dx, dy, max_iterations)
+                {
                     assert_eq!(
                         exact, None,
                         "pixel ({x}, {y}) wrongly classified as interior"
@@ -467,7 +558,8 @@ mod tests {
             zoom: 1e12,
         };
         let orbit = ReferenceOrbit::compute(&view, 20000, 1.0);
-        let outcome = orbit.iterate::<true, true, false>(1e-13, -2e-13, 20000);
+        let outcome =
+            orbit.iterate::<true, true, false>(&mut Progress::start(), 1e-13, -2e-13, 20000);
         assert!(matches!(outcome, Outcome::Interior));
     }
 
@@ -559,7 +651,12 @@ mod tests {
             for i in 0..256 {
                 let x = (i % 16) as f64 * pixel - 8.0 * pixel;
                 let y = (i / 16) as f64 * pixel - 8.0 * pixel;
-                let actual = iterations(orbit.iterate::<true, true, false>(dx + x, dy + y, 3000));
+                let actual = iterations(orbit.iterate::<true, true, false>(
+                    &mut Progress::start(),
+                    dx + x,
+                    dy + y,
+                    3000,
+                ));
                 assert_eq!(actual, exact_escape(&moved, x, y, 3000), "pixel {i}");
             }
         }

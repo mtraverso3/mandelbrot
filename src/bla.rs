@@ -89,6 +89,24 @@ impl Table {
         }
         found
     }
+
+    /// Whether a higher iteration limit would let [`Table::lookup`] skip further than the
+    /// `length` it found, or 0 for none. `grows` is whether the orbit then goes on for longer,
+    /// and the table with it.
+    pub(crate) fn cut_short(&self, m: usize, delta_sqr: f64, length: usize, grows: bool) -> bool {
+        let Some(index) = m.checked_sub(1) else {
+            return false;
+        };
+        let level = length.checked_ilog2().map_or(0, |level| level + 1);
+        if index.trailing_zeros() < level {
+            return false;
+        }
+        let steps = self.levels.get(level as usize);
+        match steps.and_then(|steps| steps.get(index >> level)) {
+            Some(step) => delta_sqr < step.radius_sqr,
+            None => grows,
+        }
+    }
 }
 
 fn merge(x: &Step, y: &Step, max_offset: f64) -> Step {
