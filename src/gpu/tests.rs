@@ -2,6 +2,18 @@ use super::*;
 use crate::recolor::PACKED_INTERIOR;
 use crate::{Palette, RenderOptions, Viewport, preset, render};
 
+/// A renderer of its own for each test, on a device they share: the Vulkan loader can crash when
+/// one thread opens or closes a device while another uses its own.
+fn gpu_renderer() -> GpuRenderer {
+    static OPENED: OnceLock<GpuRenderer> = OnceLock::new();
+    let opened = OPENED.get_or_init(|| GpuRenderer::new().unwrap());
+    GpuRenderer::on(
+        opened.device.clone(),
+        opened.queue.clone(),
+        opened.adapter_name.clone(),
+    )
+}
+
 fn samples(
     gpu: &GpuRenderer,
     renderer: &Renderer,
@@ -59,7 +71,7 @@ fn assert_variant_close_to_exact(
     max_mismatch: f64,
     force_deep: bool,
 ) {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let opts = RenderOptions {
         width: 96,
         height: 64,
@@ -137,7 +149,7 @@ fn close_to_exact_at_the_edge_of_f32_range() {
 
 #[test]
 fn bands_and_slices_match_a_single_dispatch() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let opts = RenderOptions {
         width: 37,
         height: 23,
@@ -167,7 +179,7 @@ fn bands_and_slices_match_a_single_dispatch() {
 
 #[test]
 fn points_on_the_grid_match_the_render() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     for zoom in [150.0, 1e12] {
         let opts = RenderOptions {
             width: 37,
@@ -206,7 +218,7 @@ fn points_on_the_grid_match_the_render() {
 
 #[test]
 fn views_too_large_for_the_gpu_are_refused() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let points = gpu.device.limits().max_storage_buffer_binding_size / 24 + 1;
     if points > 20_000_000 {
         return;
@@ -258,7 +270,7 @@ fn deep_path_close_to_exact_at_shallow_zoom() {
 
 #[test]
 fn deep_view_inside_a_minibrot_stays_interior() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let view = Viewport {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: format!("0.{}1", "0".repeat(44)).parse().unwrap(),
@@ -279,7 +291,7 @@ fn deep_view_inside_a_minibrot_stays_interior() {
 
 #[test]
 fn shading_does_not_change_escapes() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     for view in [preset("spirals").unwrap(), deep_seahorse()] {
         let [normal, flat] = [Shading::Normal, Shading::Flat].map(|shading| {
             let opts = RenderOptions {
@@ -298,7 +310,7 @@ fn shading_does_not_change_escapes() {
 
 #[test]
 fn render_produces_requested_dimensions() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     for (width, height) in [(21, 9), (0, 5)] {
         let opts = RenderOptions {
             width,
@@ -316,7 +328,7 @@ fn render_produces_requested_dimensions() {
 /// within rounding.
 #[test]
 fn colors_match_the_cpu() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let cases = [
         (preset("mandelbrot").unwrap(), Shading::Normal),
         (preset("mandelbrot").unwrap(), Shading::Flat),
@@ -349,7 +361,7 @@ fn colors_match_the_cpu() {
 
 #[test]
 fn auto_iterations_match_the_cpu() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let nucleus = |zoom| Viewport {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: "0".parse().unwrap(),
@@ -376,7 +388,7 @@ fn auto_iterations_match_the_cpu() {
 
 #[test]
 fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     for (view, max_iterations) in [
         (preset("mandelbrot").unwrap(), 1500),
         (preset("spirals").unwrap(), 6000),
@@ -402,7 +414,7 @@ fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
 /// orbit of the renderer that chose its iterations.
 #[test]
 fn renders_of_a_view_share_its_setup() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     for view in [preset("mini-mandelbrot").unwrap(), deep_seahorse()] {
         let opts = RenderOptions {
             width: 390,
@@ -432,7 +444,7 @@ fn renders_of_a_view_share_its_setup() {
 /// Including at zooms where the bulb test runs, which measures from the reference too.
 #[test]
 fn a_nearby_reference_is_as_exact_as_a_central_one() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let opts = RenderOptions {
         width: 96,
         height: 64,
@@ -470,7 +482,7 @@ fn a_nearby_reference_is_as_exact_as_a_central_one() {
 /// Buffers left over from other views, limits, sizes and outputs change nothing.
 #[test]
 fn kept_buffers_draw_the_same_picture() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let small = RenderOptions {
         width: 37,
         height: 23,
@@ -523,7 +535,7 @@ fn kept_buffers_draw_the_same_picture() {
 /// With one iteration, only the main cardioid and bulb test can make a pixel interior.
 #[test]
 fn bulb_test_matches_the_cpu_on_their_boundaries() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let points = [
         (
             "0.37418786207085545544986036109667884930765540307786",
@@ -576,7 +588,7 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
 /// Recoloring runs on the CPU from what the GPU packed.
 #[test]
 fn recolored_escapes_match_a_fresh_render() {
-    let gpu = GpuRenderer::new().unwrap();
+    let gpu = gpu_renderer();
     let views = [
         (preset("mandelbrot").unwrap(), 1500),
         (preset("spirals").unwrap(), 6000),
