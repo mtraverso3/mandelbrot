@@ -78,6 +78,26 @@ jobs:
           path: dist
           retention-days: 7
 
+  # WebGPU runs on Chromium's bundled software adapter
+  browser:
+    needs: web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: dist
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
   # Uploads the build as a Worker version with a per-PR preview URL, without touching
   # production. Fork PRs have no access to the Cloudflare secrets, so they are skipped.
   preview:

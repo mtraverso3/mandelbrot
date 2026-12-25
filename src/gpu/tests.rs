@@ -203,6 +203,24 @@ fn points_on_the_grid_match_the_render() {
     }
 }
 
+#[test]
+fn views_too_large_for_the_gpu_are_refused() {
+    let gpu = GpuRenderer::new().unwrap();
+    let points = gpu.device.limits().max_storage_buffer_binding_size / 24 + 1;
+    if points > 20_000_000 {
+        return;
+    }
+    let opts = RenderOptions {
+        width: 8,
+        height: 8,
+        max_iterations: points as usize,
+        shading: Shading::Flat,
+        palette: Palette::Classic,
+    };
+    let result = gpu.render(&Viewport::from_f64(-0.1, 0.1, 1e3), &opts);
+    assert!(matches!(result, Err(GpuError::TooLarge(_))));
+}
+
 fn misiurewicz_i(zoom: f64) -> Viewport {
     Viewport {
         center_x: "0".parse().unwrap(),

@@ -1,5 +1,5 @@
 use crate::{bands, options, supersample, viewport};
-use mandelbrot::{GpuRenderer, Renderer};
+use mandelbrot::{GpuError, GpuRenderer, Renderer};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -15,6 +15,15 @@ struct Inner {
     generation: Cell<u32>,
     // A preview and its full render share a reference orbit and color bands
     last: RefCell<Option<Renderer>>,
+}
+
+/// Named `TooLarge` when only this view is beyond the GPU, rather than the GPU failing.
+fn js_error(error: GpuError) -> JsValue {
+    let js = js_sys::Error::new(&error.to_string());
+    if matches!(error, GpuError::TooLarge(_) | GpuError::OutOfMemory) {
+        js.set_name("TooLarge");
+    }
+    js.into()
 }
 
 #[wasm_bindgen]
@@ -65,7 +74,7 @@ impl GpuViewer {
                     inner.generation.get() != generation
                 })
                 .await
-                .map_err(|e| JsError::new(&e.to_string()))?;
+                .map_err(js_error)?;
             Ok(limit.map_or(JsValue::UNDEFINED, |limit| (limit as u32).into()))
         }))
     }
@@ -108,7 +117,7 @@ impl GpuViewer {
                     },
                 )
                 .await
-                .map_err(|e| JsError::new(&e.to_string()))?;
+                .map_err(js_error)?;
             *inner.last.borrow_mut() = Some(renderer);
             Ok(finished.into())
         }))
@@ -164,7 +173,7 @@ impl GpuViewer {
                     },
                 )
                 .await
-                .map_err(|e| JsError::new(&e.to_string()))?;
+                .map_err(js_error)?;
             *inner.last.borrow_mut() = Some(renderer);
             Ok(finished.into())
         }))

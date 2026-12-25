@@ -1,6 +1,6 @@
 //! Host-side mirrors of the shader's structs, and the buffers one render binds.
 
-use super::GpuRenderer;
+use super::{GpuError, GpuRenderer};
 use crate::ReferenceOrbit;
 use crate::color::PALETTE_SIZE;
 use crate::perturbation::{fixed_to_f64, precision_bits};
@@ -235,13 +235,30 @@ impl Drop for Buffers {
 }
 
 impl Buffers {
-    /// Buffers for bands of up to `pixels` pixels.
-    pub(super) fn new(gpu: &GpuRenderer, orbit: &ReferenceOrbit, pixels: usize) -> Self {
+    /// Buffers for bands of up to `pixels` pixels, with the skip table only if `skip`.
+    pub(super) fn new(
+        gpu: &GpuRenderer,
+        orbit: &ReferenceOrbit,
+        skip: bool,
+        pixels: usize,
+    ) -> Result<Self, GpuError> {
         let device = &gpu.device;
+        let table = if skip { orbit.bla().levels() } else { &[] };
+        // The shader only skips from level 1 up, so the largest level stays behind
+        let uploaded = || table.iter().skip(1);
+        let limits = device.limits();
+        let limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        let largest = (orbit.points().len() * size_of::<OrbitPoint>())
+            .max(uploaded().map(Vec::len).sum::<usize>() * size_of::<Step>());
+        if largest as u64 > limit {
+            return Err(GpuError::TooLarge(largest as u64));
+        }
         let points: Vec<OrbitPoint> = orbit.points().iter().map(|&z| OrbitPoint::new(z)).collect();
         let mut steps = Vec::new();
-        let mut levels = Vec::new();
-        for level in orbit.bla().levels() {
+        let mut levels = vec![[0u32; 2]];
+        for level in uploaded() {
             levels.push([steps.len() as u32, level.len() as u32]);
             steps.extend(level.iter().map(Step::new));
         }
@@ -310,7 +327,7 @@ impl Buffers {
             layout: &gpu.bind_group_layout,
             entries: &entries,
         });
-        Self {
+        Ok(Self {
             params,
             samples,
             pixels: rgba,
@@ -320,7 +337,7 @@ impl Buffers {
             points,
             bind_group,
             inputs: [orbit, bla, bla_levels, states],
-        }
+        })
     }
 }
 

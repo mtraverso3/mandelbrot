@@ -57,9 +57,9 @@ impl Table {
         let aligned = (index.trailing_zeros() as usize).min(self.levels.len() - 1);
         let mut found = None;
         // A merged block is never valid further out than its first half
-        for level in 0..=aligned {
+        for (level, steps) in self.levels.iter().enumerate().take(aligned + 1) {
             let length = 1 << level;
-            match self.levels[level].get(index >> level) {
+            match steps.get(index >> level) {
                 Some(step) if length <= budget && delta_sqr < step.radius_sqr => {
                     found = Some((step, length))
                 }
