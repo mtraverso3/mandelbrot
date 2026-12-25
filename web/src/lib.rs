@@ -172,6 +172,18 @@ pub fn last_orbit() -> js_sys::Array {
     })
 }
 
+fn copy_points(points: &js_sys::Float64Array) -> Vec<(f64, f64)> {
+    let mut copied = Vec::with_capacity(points.length() as usize / 2);
+    let mut chunk = [[0.0; 2]; 512];
+    for start in (0..points.length()).step_by(2 * chunk.len()) {
+        let part = points.subarray(start, start + 2 * chunk.len() as u32);
+        let read = part.length() as usize / 2;
+        part.copy_to(chunk[..read].as_flattened_mut());
+        copied.extend(chunk[..read].iter().map(|&[x, y]| (x, y)));
+    }
+    copied
+}
+
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = shareOrbit)]
 pub fn share_orbit(
@@ -185,7 +197,7 @@ pub fn share_orbit(
     orbit_y: &str,
     frac_bits: u32,
     reach: f64,
-    points: &[f64],
+    points: &js_sys::Float64Array,
 ) -> Result<(), JsError> {
     let view = viewport(center_x, center_y, zoom)?;
     let opts = RenderOptions {
@@ -194,8 +206,10 @@ pub fn share_orbit(
         max_iterations: max_iterations as usize,
         ..RenderOptions::default()
     };
-    let (points, _) = points.as_chunks::<2>();
-    let points = points.iter().map(|&[x, y]| (x, y)).collect();
+    // The wasm heap never shrinks, so the last orbit has to go before the next one arrives,
+    // and its points are never held twice
+    LAST.set(None);
+    let points = copy_points(points);
     let orbit = ReferenceOrbit::from_points(
         (orbit_x.parse()?, orbit_y.parse()?),
         frac_bits,
