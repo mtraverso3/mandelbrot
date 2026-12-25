@@ -40,6 +40,12 @@ export function rectIn(source, view, size) {
     };
 }
 
+// How many times deeper `view` is than zoom 1, as a power of 2
+export const depthOf = (view) => Math.log2(view.zoom);
+
+// `view` zoomed out around its center by 2 to the power of `doublings`
+export const zoomedOut = (view, doublings) => ({ ...view, zoom: view.zoom / 2 ** doublings });
+
 // Whether zooming in from `view` leads to `target`: it is deeper, with its center on screen
 export function leadsTo(view, target, size) {
     const pixel = pixelSize(view, size);
