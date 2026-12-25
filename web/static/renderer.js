@@ -92,7 +92,8 @@ export function createRenderer(state, screen, host) {
         };
         worker.onerror = ({ message }) => {
             if (message) {
-                host.onError(`Render worker failed: ${message}`);
+                console.error(message);
+                host.onError('Rendering failed. Reload the page to try again.');
                 return;
             }
             // Without a message, its script did not load, and it never got any work
@@ -101,7 +102,7 @@ export function createRenderer(state, screen, host) {
             if (attempt < WORKER_RETRY_MS.length) {
                 setTimeout(() => startWorker(attempt + 1), WORKER_RETRY_MS[attempt]);
             } else if (++missingWorkers === WORKER_COUNT) {
-                host.onError('Could not load the renderer. Reload the page to try again.');
+                host.onError('The page did not load completely. Reload to try again.');
             }
         };
         worker.postMessage({ kind: 'start', module });
@@ -761,6 +762,6 @@ export function createRenderer(state, screen, host) {
         usesGpu,
         lastRenderSeconds: () => lastRenderSeconds,
         // The GPU's name, or null without one, and the number of CPU workers
-        devices: () => ({ gpu: gpu.ready ? gpu.adapter : null, workers: WORKER_COUNT }),
+        devices: () => ({ gpu: gpu.ready ? gpu.adapter : null }),
     };
 }

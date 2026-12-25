@@ -68,6 +68,14 @@ export function formatZoom(zoom) {
     return `${digits}e+${Number(exponent) + Number(carry)}`;
 }
 
+// For people to read, like 50,000× or 1.730 × 10⁶
+export function describeZoom(zoom) {
+    const number = Number(zoom);
+    if (number < 1e6) return `${number.toLocaleString('en', { maximumSignificantDigits: 4 })}×`;
+    const [digits, exponent] = formatZoom(zoom).split('e+');
+    return `${digits} × 10${[...exponent].map((digit) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]).join('')}`;
+}
+
 export function shorten(coordinate, digits) {
     const point = coordinate.indexOf('.');
     return point === -1 ? coordinate : coordinate.slice(0, point + 1 + digits);

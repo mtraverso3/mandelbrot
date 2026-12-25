@@ -234,6 +234,12 @@ function flyTo(view) {
     startAutoZoom(view);
 }
 
+// Tells what went wrong in plain words, and the rest in the console
+function fail(message, error) {
+    console.error(error);
+    panel.showError(message);
+}
+
 let searching = false;
 
 async function findMinibrot() {
@@ -246,7 +252,7 @@ async function findMinibrot() {
     try {
         found = await searchMinibrot(from, canvas, state.iterations);
     } catch (error) {
-        panel.showError(`Could not search for a minibrot: ${error.message}`);
+        fail('The search failed.', error);
     }
     searching = false;
     const moved = state.view !== from || autoZoom.active;
@@ -272,7 +278,7 @@ async function toggleVideo() {
         const video = await makeVideo(state, { ...panel.videoChoice(), onProgress: showProgress, signal });
         save(video, name);
     } catch (error) {
-        if (!signal.aborted) panel.showError(`Could not make the video: ${error.message}`);
+        if (!signal.aborted) fail('The video could not be made.', error);
     }
     videoAbort = null;
     showProgress(null);
@@ -322,7 +328,7 @@ async function copyLink() {
         await navigator.clipboard.writeText(new URL(url.hash(state), location.href).href);
         panel.showCopied();
     } catch (error) {
-        panel.showError(`Could not copy the link: ${error.message}`);
+        fail('The link could not be copied. Copy it from the address bar instead.', error);
     }
 }
 
@@ -338,7 +344,7 @@ async function main() {
     try {
         await init({ module_or_path: await compileWasm() });
     } catch (error) {
-        panel.showError(`Could not load the renderer: ${error.message}`);
+        fail('The page did not load completely. Reload to try again.', error);
         return;
     }
     Object.assign(state, url.readHash());

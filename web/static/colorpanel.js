@@ -22,7 +22,7 @@ export function updateColorControls(colors) {
     $('density').value = Math.log2(density);
     showShift(shift);
     $('cycle').setAttribute('aria-pressed', String(cycling !== 0));
-    $('cycle').textContent = cycling ? '⏸ Stop cycling' : '▶ Cycle colors';
+    $('cycle').textContent = cycling ? 'Stop cycling' : 'Cycle colors';
     if (cycling) {
         const speeds = [...$('cycle-speed').options].map((option) => option.value);
         const off = (speed) => Math.abs(speed - Math.abs(cycling));
