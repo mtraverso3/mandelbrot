@@ -429,6 +429,44 @@ fn renders_of_a_view_share_its_setup() {
     }
 }
 
+/// Including at zooms where the bulb test runs, which measures from the reference too.
+#[test]
+fn a_nearby_reference_is_as_exact_as_a_central_one() {
+    let gpu = GpuRenderer::new().unwrap();
+    let opts = RenderOptions {
+        width: 96,
+        height: 64,
+        ..RenderOptions::default()
+    };
+    for view in [
+        preset("mandelbrot").unwrap(),
+        Viewport::from_f64(-0.75, 0.05, 40.0),
+        misiurewicz_i(1e20),
+        misiurewicz_i(1e40),
+    ] {
+        let width = 3.0 / view.zoom;
+        let first = Renderer::unprobed_for_gpu(&view, &opts, None);
+        for moved in [
+            view.pan(width / 3.0, width / 5.0),
+            view.zoom_at(-width / 4.0, width / 4.0, 2.0),
+        ] {
+            let exact = exact_escapes(&Renderer::new(&moved, &opts));
+            let [central, nearby] = [None, Some(&first)].map(|previous| {
+                let renderer = Renderer::unprobed_for_gpu(&moved, &opts, previous);
+                let (x, _) = renderer.reference_orbit().unwrap().center();
+                assert_eq!(*x == view.center_x, previous.is_some());
+                let escapes = escapes(&gpu, &renderer, Variant::new(&renderer));
+                escapes.iter().zip(&exact).filter(|(a, e)| a != e).count()
+            });
+            eprintln!(
+                "zoom {:e}: {nearby} differ, {central} from a central one",
+                moved.zoom
+            );
+            assert!(nearby <= central + 10, "zoom {:e}", moved.zoom);
+        }
+    }
+}
+
 /// With one iteration, only the main cardioid and bulb test can make a pixel interior.
 #[test]
 fn bulb_test_matches_the_cpu_on_their_boundaries() {

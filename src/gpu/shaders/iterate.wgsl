@@ -193,7 +193,7 @@ fn normal(z: vec2<f32>, derivative: vec2<f32>) -> vec2<f32> {
     return u / length(u);
 }
 
-/// The CPU renderer's test, for the point `d` from the view's center. With the center's terms
+/// The CPU renderer's test, for the point `d` from the reference point. With that point's terms
 /// computed exactly on the host, f32 rounding only touches terms the size of the offset.
 fn in_main_cardioid_or_bulb(d: vec2<f32>) -> bool {
     // q (q + x - 1/4) - y^2 / 4 <= 0, with q = (x - 1/4)^2 + y^2 = q0 + q1

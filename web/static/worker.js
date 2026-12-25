@@ -16,11 +16,11 @@ self.onmessage = async ({ data: task }) => {
             bands?.[0] ?? NaN, bands?.[1] ?? NaN,
         );
         const orbit = lastOrbit();
-        self.postMessage({ ...task, iterations: chosen, bands: used, orbit }, [orbit.buffer]);
+        self.postMessage({ ...task, iterations: chosen, bands: used, orbit }, orbit.slice(-1).map((points) => points.buffer));
         return;
     }
     if (task.kind === 'orbit') {
-        shareOrbit(view.x, view.y, view.zoom, width, height, iterations, task.orbit);
+        shareOrbit(view.x, view.y, view.zoom, width, height, iterations, ...task.orbit);
         return;
     }
     if (task.kind === 'refine') {

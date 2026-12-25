@@ -3,7 +3,8 @@ mod gpu;
 mod supersample;
 
 use mandelbrot::{
-    ColorBands, Coordinate, MAX_ZOOM, PRESETS, Palette, RenderOptions, Renderer, Shading, Viewport,
+    ColorBands, Coordinate, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit, RenderOptions, Renderer,
+    Shading, Viewport,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -86,15 +87,26 @@ pub fn set_up(
     })
 }
 
-/// Points of the reference orbit `setUp` computed, as pairs, for [`share_orbit`] to hand to
+/// The reference orbit `setUp` used, as the last arguments of [`share_orbit`], to hand it to
 /// other workers. Empty for views that need none.
 #[wasm_bindgen(js_name = lastOrbit)]
-pub fn last_orbit() -> Vec<f64> {
+pub fn last_orbit() -> js_sys::Array {
     LAST.with_borrow(|last| {
-        let orbit = last.as_ref().and_then(Renderer::reference_orbit);
-        orbit.map_or(Vec::new(), |orbit| {
-            orbit.points().iter().flat_map(|&(x, y)| [x, y]).collect()
-        })
+        let parts = js_sys::Array::new();
+        let Some(renderer) = last else {
+            return parts;
+        };
+        if let Some(orbit) = renderer.reference_orbit() {
+            let (x, y) = orbit.center();
+            let points = orbit.points_within(renderer.max_iterations());
+            let points: Vec<f64> = points.iter().flat_map(|&(x, y)| [x, y]).collect();
+            parts.push(&x.to_string().into());
+            parts.push(&y.to_string().into());
+            parts.push(&orbit.frac_bits().into());
+            parts.push(&orbit.reach().into());
+            parts.push(&js_sys::Float64Array::from(&points[..]).into());
+        }
+        parts
     })
 }
 
@@ -107,6 +119,10 @@ pub fn share_orbit(
     width: u32,
     height: u32,
     max_iterations: u32,
+    orbit_x: &str,
+    orbit_y: &str,
+    frac_bits: u32,
+    reach: f64,
     points: &[f64],
 ) -> Result<(), JsError> {
     let view = viewport(center_x, center_y, zoom)?;
@@ -118,7 +134,14 @@ pub fn share_orbit(
     };
     let (points, _) = points.as_chunks::<2>();
     let points = points.iter().map(|&[x, y]| (x, y)).collect();
-    LAST.set(Some(Renderer::with_orbit_points(&view, &opts, points)));
+    let orbit = ReferenceOrbit::from_points(
+        (orbit_x.parse()?, orbit_y.parse()?),
+        frac_bits,
+        reach,
+        opts.max_iterations,
+        points,
+    );
+    LAST.set(Some(Renderer::with_orbit(&view, &opts, orbit)));
     Ok(())
 }
 

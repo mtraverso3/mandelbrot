@@ -4,7 +4,6 @@ use crate::perturbation::{Contraction, ReferenceOrbit};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
-use std::cmp::Ordering;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,7 +233,7 @@ fn orbit_aspect(opts: &RenderOptions) -> f64 {
     (opts.height as f64 / opts.width.max(1) as f64 * 8.0).ceil() / 8.0
 }
 
-/// The orbit `previous` used if it serves this view too, followed further if need be.
+/// The orbit `previous` used if it can serve this view too, or a new one around its center.
 fn reference_orbit(
     view: &Viewport,
     opts: &RenderOptions,
@@ -244,12 +243,7 @@ fn reference_orbit(
     let limit = opts.max_iterations;
     previous
         .and_then(|p| p.orbit.as_ref())
-        .filter(|orbit| orbit.covers(view, aspect))
-        .and_then(|orbit| match orbit.max_iterations().cmp(&limit) {
-            Ordering::Equal => Some(orbit.clone()),
-            Ordering::Less => orbit.extended(limit).map(Arc::new),
-            Ordering::Greater => None,
-        })
+        .and_then(|orbit| orbit.serving(view, limit, aspect))
         .unwrap_or_else(|| Arc::new(ReferenceOrbit::compute(view, limit, aspect)))
 }
 
@@ -327,32 +321,28 @@ impl Renderer {
         renderer
     }
 
-    /// Hands the points of another renderer's reference orbit to later renderers of the view,
-    /// through their `previous`.
-    pub fn with_orbit_points(
-        view: &Viewport,
-        opts: &RenderOptions,
-        points: Vec<(f64, f64)>,
-    ) -> Self {
-        let aspect = orbit_aspect(opts);
-        let orbit = ReferenceOrbit::from_points(view, opts.max_iterations, aspect, points);
-        Self {
+    /// Hands another renderer's reference orbit to later renderers of the view, through their
+    /// `previous`.
+    pub fn with_orbit(view: &Viewport, opts: &RenderOptions, orbit: ReferenceOrbit) -> Self {
+        let mut renderer = Self {
             view: view.clone(),
             opts: *opts,
             frame: Frame::new(view, opts),
-            orbit: Some(Arc::new(orbit)),
+            orbit: None,
             probe: None,
-        }
+        };
+        renderer.set_orbit(Arc::new(orbit));
+        renderer
     }
 
     /// Takes over what it can from `previous`, including the outcome of probing the same view.
     fn unprobed(view: &Viewport, opts: &RenderOptions, previous: Option<&Renderer>) -> Self {
         let rows = |opts: &RenderOptions| probe_rows(opts.width, opts.height);
-        Self {
+        let mut renderer = Self {
             view: view.clone(),
             opts: *opts,
             frame: Frame::new(view, opts),
-            orbit: (view.zoom >= PERTURBATION_ZOOM).then(|| reference_orbit(view, opts, previous)),
+            orbit: None,
             probe: previous
                 .filter(|p| {
                     p.view == *view
@@ -360,7 +350,16 @@ impl Renderer {
                         && rows(&p.opts) == rows(opts)
                 })
                 .and_then(|p| p.probe),
+        };
+        if view.zoom >= PERTURBATION_ZOOM {
+            renderer.set_orbit(reference_orbit(view, opts, previous));
         }
+        renderer
+    }
+
+    fn set_orbit(&mut self, orbit: Arc<ReferenceOrbit>) {
+        self.frame.measure_from(&orbit, &self.view);
+        self.orbit = Some(orbit);
     }
 
     pub(crate) fn set_probe(&mut self, probe: Probe, bands: Option<ColorBands>) {
@@ -584,9 +583,9 @@ impl Renderer {
         previous: Option<&Renderer>,
     ) -> Self {
         let mut renderer = Self::unprobed(view, opts, previous);
-        renderer
-            .orbit
-            .get_or_insert_with(|| reference_orbit(view, opts, previous));
+        if renderer.orbit.is_none() {
+            renderer.set_orbit(reference_orbit(view, opts, previous));
+        }
         renderer
     }
 
@@ -604,6 +603,9 @@ impl Renderer {
             ..self.opts
         };
         let mut frame = Frame::new(&self.view, &opts);
+        if let Some(orbit) = &self.orbit {
+            frame.measure_from(orbit, &self.view);
+        }
         frame.left -= 0.5;
         frame.top -= 0.5;
         Self {
@@ -615,7 +617,7 @@ impl Renderer {
         }
     }
 
-    /// Where the view's center lies, in pixels from the top left.
+    /// Where the reference point lies, in pixels from the top left.
     pub(crate) fn origin(&self) -> (f64, f64) {
         (self.frame.left, self.frame.top)
     }
@@ -637,6 +639,7 @@ fn zoom_band_scale(zoom: f64) -> f64 {
     (zoom + 1.0).log2()
 }
 
+/// Maps pixels to offsets from the reference point, or from the view's center without one.
 struct Frame {
     left: f64,
     top: f64,
@@ -663,6 +666,12 @@ impl Frame {
             light: light_direction(),
             palette: opts.palette,
         }
+    }
+
+    fn measure_from(&mut self, orbit: &ReferenceOrbit, view: &Viewport) {
+        let (dx, dy) = orbit.offset_of(view);
+        self.left -= dx / self.pixel_size;
+        self.top -= dy / self.pixel_size;
     }
 
     fn offset_x(&self, x: usize) -> f64 {
@@ -1224,6 +1233,40 @@ mod tests {
         assert_ne!(first.color_bands().scale, zoom_band_scale(view.zoom));
     }
 
+    /// Chaotic texture reshuffles with the rounding of another reference, but nothing moves.
+    #[test]
+    fn a_nearby_reference_draws_the_same_picture() {
+        let view = Viewport {
+            center_x: "0".parse().unwrap(),
+            center_y: "1".parse().unwrap(),
+            zoom: 1e20,
+        };
+        let opts = RenderOptions {
+            width: 64,
+            height: 48,
+            ..RenderOptions::default()
+        };
+        let first = Renderer::new(&view, &opts);
+        let width = BASE_VIEW_WIDTH / view.zoom;
+        for moved in [
+            view.pan(width / 3.0, width / 5.0),
+            view.zoom_at(-width / 4.0, width / 4.0, 2.0),
+        ] {
+            let fresh = Renderer::new(&moved, &opts);
+            let bands = fresh.color_bands();
+            let reusing = Renderer::with_bands(&moved, &opts, Some(&first), bands);
+            let (x, _) = reusing.reference_orbit().unwrap().center();
+            assert_eq!(*x, view.center_x);
+            let (reusing, fresh) = (reusing.render(), fresh.render());
+            let differing = reusing
+                .pixels()
+                .zip(fresh.pixels())
+                .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 2))
+                .count();
+            assert!(differing <= 30, "{differing} pixels differ");
+        }
+    }
+
     #[test]
     fn choosing_iterations_sets_up_the_same_render() {
         let deep = Viewport {
@@ -1275,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn rendering_with_the_orbit_points_of_a_view_matches_computing_them() {
+    fn rendering_with_another_renderers_orbit_matches_computing_it() {
         let view = Viewport {
             zoom: 1e12,
             ..crate::preset("spirals").unwrap()
@@ -1286,8 +1329,16 @@ mod tests {
             ..RenderOptions::default()
         };
         let original = Renderer::new(&view, &full);
-        let points = original.reference_orbit().unwrap().points().to_vec();
-        let handed = Renderer::with_orbit_points(&view, &full, points);
+        let orbit = original.reference_orbit().unwrap();
+        let (x, y) = orbit.center();
+        let orbit = ReferenceOrbit::from_points(
+            (x.clone(), y.clone()),
+            orbit.frac_bits(),
+            orbit.reach(),
+            full.max_iterations,
+            orbit.points_within(full.max_iterations).to_vec(),
+        );
+        let handed = Renderer::with_orbit(&view, &full, orbit);
         let renderer = Renderer::with_bands(&view, &full, Some(&handed), original.color_bands());
         assert!(Arc::ptr_eq(
             renderer.reference_orbit().unwrap(),
