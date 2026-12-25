@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798192064991,
+  "lastUpdate": 1798192291633,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -4210,6 +4210,128 @@ window.BENCHMARK_DATA = {
             "range": "± 3.05",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 137.23 ms, max 147.25 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "658d5be3a3356e30f91065ee6d59e0d3688a424b",
+          "message": "Add a color editor, live recoloring and color cycling\n\nA Colors section in the panel edits the palette on a gradient bar, and\nsets density, shift, light and the interior's color. While a control\nmoves or the colors cycle, WebGL colors the kept escapes again on every\nscreen refresh; edges are smoothed once they stop. Palettes can have up\nto 32 colors, so that the built-in ones have room for more.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUy17qZBKxVnaT6Syg6",
+          "timestamp": "2026-12-25T01:49:13-08:00",
+          "tree_id": "2b55fc0ad319a24bfb1a00326a3e0fb778bdb788",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/658d5be3a3356e30f91065ee6d59e0d3688a424b"
+        },
+        "date": 1798192290717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 38.69,
+            "range": "± 2.12",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 37.36 ms, max 47.01 ms, 26 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 24.97,
+            "range": "± 0.57",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 24.76 ms, max 27.46 ms, 40 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 584.17,
+            "range": "± 14.15",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 580.96 ms, max 612.32 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 364.85,
+            "range": "± 2.08",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 363.82 ms, max 369.24 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 541.01,
+            "range": "± 8.72",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 538.92 ms, max 557.97 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 370.43,
+            "range": "± 1.71",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 367.83 ms, max 371.95 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 88.6,
+            "range": "± 0.12",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 88.48 ms, max 88.85 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 460.44,
+            "range": "± 0.8",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 460.28 ms, max 462.04 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 310.29,
+            "range": "± 0.81",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 309.91 ms, max 311.78 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 80.87,
+            "range": "± 1.23",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 79.15 ms, max 84.07 ms, 13 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 38.23,
+            "range": "± 0.49",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 38.11 ms, max 40.04 ms, 27 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 63.44,
+            "range": "± 0.86",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 62.14 ms, max 65.35 ms, 16 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 20.44,
+            "range": "± 0.68",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 18.77 ms, max 21.64 ms, 50 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 96.59,
+            "range": "± 1.5",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 93.57 ms, max 97.86 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
