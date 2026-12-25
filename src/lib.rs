@@ -1,6 +1,7 @@
 mod bla;
 mod color;
 mod coordinate;
+mod deep;
 mod formula;
 #[cfg(feature = "gpu")]
 mod gpu;
@@ -25,7 +26,7 @@ pub use gpu::GpuCanvas;
 pub use gpu::{GpuError, GpuRenderer};
 pub use julia::render_julia;
 pub use nucleus::{Minibrot, find_minibrot};
-pub use perturbation::ReferenceOrbit;
+pub use perturbation::{ReferenceOrbit, TinyPoint};
 pub use recolor::{PackedEscape, recolor};
 pub use render::{
     ColorBands, MAX_AUTO_ITERATIONS, MAX_ZOOM, PERTURBATION_ZOOM, RenderOptions, Renderer, Shading,

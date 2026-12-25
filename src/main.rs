@@ -112,7 +112,7 @@ struct CustomArgs {
     #[arg(short, allow_negative_numbers = true)]
     y: Coordinate,
 
-    /// Zoom factor, where 1 shows the whole set (up to 1e250)
+    /// Zoom factor, where 1 shows the whole set (up to 1e1000)
     #[arg(short)]
     zoom: Zoom,
 

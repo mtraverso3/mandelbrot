@@ -1,6 +1,7 @@
 use crate::bla::{self, Tabled};
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
+use crate::scaled::Scaled;
 use crate::{Coordinate, Formula, Viewport, Zoom};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
@@ -58,13 +59,29 @@ pub struct ReferenceOrbit {
     /// rounded points are known
     last: Option<(BigInt, BigInt)>,
     points: Vec<(f64, f64)>,
+    /// The points that f64 cannot hold, or not all of, by their indices
+    tiny: Vec<TinyPoint>,
     /// The largest offset from the reference that `bla` is valid for
     reach: f64,
     bla: bla::AnyTable,
 }
 
+/// A point of an orbit that is too close to 0 for f64, as a mantissa and an exponent of 2 for
+/// either part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TinyPoint {
+    pub index: usize,
+    pub x: (f64, i32),
+    pub y: (f64, i32),
+}
+
+/// Tables reach at least this far, which costs deeper views nothing.
+const MIN_REACH: f64 = 1e-250;
+/// Points smaller than this are kept in full.
+const TINY: f64 = 1e-150;
+
 fn max_offset(view: &Viewport, aspect: f64) -> f64 {
-    view.width().to_f64() * (1.0 + aspect) / 2.0
+    (view.width().to_f64() * (1.0 + aspect) / 2.0).max(MIN_REACH)
 }
 
 fn zoom_bits(zoom: Zoom) -> u32 {
@@ -91,6 +108,7 @@ impl ReferenceOrbit {
                 max_offset(view, aspect),
                 0,
                 vec![(0.0, 0.0)],
+                Vec::new(),
             )
         };
         orbit.extend(max_iterations);
@@ -99,7 +117,8 @@ impl ReferenceOrbit {
 
     /// An orbit another [`ReferenceOrbit`] computed, given its [`center`](Self::center),
     /// [`frac_bits`](Self::frac_bits), [`reach`](Self::reach) and
-    /// [`points_within`](Self::points_within) the limit. It cannot be extended.
+    /// [`points_within`](Self::points_within) the limit and
+    /// [`tiny_points_within`](Self::tiny_points_within). It cannot be extended.
     pub fn from_points(
         formula: Formula,
         (center_x, center_y): (Coordinate, Coordinate),
@@ -107,6 +126,7 @@ impl ReferenceOrbit {
         reach: f64,
         max_iterations: usize,
         points: Vec<(f64, f64)>,
+        tiny: Vec<TinyPoint>,
     ) -> Self {
         let mut bla = bla::AnyTable::new(formula);
         bla.extend(formula, &points, reach);
@@ -119,6 +139,7 @@ impl ReferenceOrbit {
             last: None,
             bla,
             points,
+            tiny,
             reach,
         }
     }
@@ -148,8 +169,19 @@ impl ReferenceOrbit {
             let zri = (&*zr * &*zi) >> (shift - 1);
             *zr = real.apply_exact(zr2 - zi2) + &cr;
             *zi = imaginary.apply_exact(zri) + &ci;
-            self.points
-                .push((fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits)));
+            let (x, y) = (fixed_to_f64(zr, frac_bits), fixed_to_f64(zi, frac_bits));
+            // Folds also depend on the sign of the smaller part
+            let is_tiny = |part: f64| part.abs() < TINY;
+            let folds = self.formula != Formula::Mandelbrot;
+            if is_tiny(x) && is_tiny(y) || folds && (is_tiny(x) || is_tiny(y)) {
+                let part = |fixed: &BigInt| Scaled::from_fixed(fixed, frac_bits).parts();
+                self.tiny.push(TinyPoint {
+                    index: self.points.len(),
+                    x: part(zr),
+                    y: part(zi),
+                });
+            }
+            self.points.push((x, y));
         }
         self.max_iterations = max_iterations;
         self.bla.extend(self.formula, &self.points, self.reach);
@@ -166,6 +198,7 @@ impl ReferenceOrbit {
                 reach,
                 self.max_iterations,
                 self.points.clone(),
+                self.tiny.clone(),
             )
         }
     }
@@ -182,15 +215,16 @@ impl ReferenceOrbit {
             return None;
         }
         let (dx, dy) = self.offset_of(view);
-        let shift = dx.hypot(dy);
-        if shift > MAX_SHIFT * view.width().to_f64() {
+        let width = view.width();
+        let shift = (dx / width).to_f64().hypot((dy / width).to_f64());
+        if shift > MAX_SHIFT {
             return None;
         }
         let mut orbit = self.clone();
         if orbit.max_iterations < max_iterations {
             orbit = Arc::new(orbit.extended(max_iterations)?);
         }
-        let needed = max_offset(view, aspect) + shift;
+        let needed = max_offset(view, aspect) + shift * width.to_f64();
         if !(needed..=needed * MAX_SPARE_REACH).contains(&orbit.reach) {
             orbit = Arc::new(orbit.reaching(needed * SPARE_REACH));
         }
@@ -198,10 +232,10 @@ impl ReferenceOrbit {
     }
 
     /// The center of `view`, relative to the reference point.
-    pub(crate) fn offset_of(&self, view: &Viewport) -> (f64, f64) {
+    pub(crate) fn offset_of(&self, view: &Viewport) -> (Scaled, Scaled) {
         (
-            view.center_x.difference(&self.center_x).to_f64(),
-            view.center_y.difference(&self.center_y).to_f64(),
+            view.center_x.difference(&self.center_x),
+            view.center_y.difference(&self.center_y),
         )
     }
 
@@ -231,7 +265,29 @@ impl ReferenceOrbit {
         &self.points[..self.points.len().min(max_iterations.saturating_add(1))]
     }
 
-    #[cfg(feature = "gpu")]
+    /// The points among [`Self::points_within`] this limit that f64 cannot hold.
+    pub fn tiny_points_within(&self, max_iterations: usize) -> &[TinyPoint] {
+        let end = self
+            .tiny
+            .partition_point(|point| point.index <= max_iterations);
+        &self.tiny[..end]
+    }
+
+    /// The point z_m in full.
+    pub(crate) fn point(&self, m: usize) -> (Scaled, Scaled) {
+        match self.tiny.binary_search_by_key(&m, |point| point.index) {
+            Ok(at) => {
+                let TinyPoint { x, y, .. } = self.tiny[at];
+                (Scaled::new(x.0, x.1), Scaled::new(y.0, y.1))
+            }
+            Err(_) => (self.points[m].0.into(), self.points[m].1.into()),
+        }
+    }
+
+    pub(crate) fn formula(&self) -> Formula {
+        self.formula
+    }
+
     pub(crate) fn bla(&self) -> &bla::AnyTable {
         &self.bla
     }
@@ -249,15 +305,36 @@ impl ReferenceOrbit {
         }
     }
 
+    /// [`Self::escape`] in units of 2^`unit`, also for the gradient.
+    pub(crate) fn escape_in_units<const TRACK_DERIVATIVE: bool>(
+        &self,
+        (dcr, dci): Complex,
+        unit: i32,
+        max_iterations: usize,
+    ) -> Option<Escape> {
+        if unit == 0 {
+            return self.escape::<TRACK_DERIVATIVE>(dcr, dci, max_iterations);
+        }
+        match self.follow_deep::<TRACK_DERIVATIVE, false>((dcr, dci), unit, max_iterations) {
+            Outcome::Escaped(escape) => Some(escape),
+            _ => None,
+        }
+    }
+
     #[cfg(all(test, feature = "gpu"))]
     pub(crate) fn escape_unskipped(
         &self,
-        dcr: f64,
-        dci: f64,
+        dc: Complex,
+        unit: i32,
         max_iterations: usize,
     ) -> Option<usize> {
         let start = &mut Progress::start();
-        match self.iterate::<false, false, false>(start, dcr, dci, max_iterations) {
+        let outcome = if unit == 0 {
+            self.iterate::<false, false, false>(start, dc.0, dc.1, max_iterations)
+        } else {
+            self.follow_unskipped(dc, unit, max_iterations)
+        };
+        match outcome {
             Outcome::Escaped(escape) => Some(escape.iterations),
             _ => None,
         }
@@ -433,6 +510,33 @@ pub(crate) fn fixed_to_f64(value: &BigInt, frac_bits: u32) -> f64 {
     top * 2f64.powi(exponent / 2) * 2f64.powi(exponent - exponent / 2)
 }
 
+/// How long the point that far from the center of `view` takes to escape, in fixed point.
+#[cfg(test)]
+pub(crate) fn exact_escape(
+    view: &Viewport,
+    dx: impl Into<Scaled>,
+    dy: impl Into<Scaled>,
+    max_iterations: usize,
+) -> Option<usize> {
+    let frac_bits = precision_bits(view.zoom) + 64;
+    let scale = (view.zoom.scaled().log10() as u32) + 40;
+    let cr = view.center_x.offset(dx.into(), scale).to_fixed(frac_bits);
+    let ci = view.center_y.offset(dy.into(), scale).to_fixed(frac_bits);
+    let shift = frac_bits as usize;
+    let (real, imaginary) = view.formula.folds();
+    let (mut zr, mut zi) = (BigInt::ZERO, BigInt::ZERO);
+    for n in 0..max_iterations {
+        let (r, i) = (fixed_to_f64(&zr, frac_bits), fixed_to_f64(&zi, frac_bits));
+        if r * r + i * i > ESCAPE_RADIUS_SQR {
+            return Some(n);
+        }
+        let zri = (&zr * &zi) >> (shift - 1);
+        zr = real.apply_exact(((&zr * &zr) >> shift) - ((&zi * &zi) >> shift)) + &cr;
+        zi = imaginary.apply_exact(zri) + &ci;
+    }
+    None
+}
+
 /// Points on the edge of each folded set, precise enough for zooms up to 1e45.
 #[cfg(test)]
 pub(crate) const DEEP_FOLDED: [(Formula, &str, &str); 4] = [
@@ -467,26 +571,6 @@ mod tests {
             Outcome::Escaped(escape) => Some(escape.iterations),
             _ => None,
         }
-    }
-
-    fn exact_escape(view: &Viewport, dx: f64, dy: f64, max_iterations: usize) -> Option<usize> {
-        let frac_bits = precision_bits(view.zoom) + 64;
-        let scale = (view.zoom.scaled().log10() as u32) + 40;
-        let cr = view.center_x.offset(dx.into(), scale).to_fixed(frac_bits);
-        let ci = view.center_y.offset(dy.into(), scale).to_fixed(frac_bits);
-        let shift = frac_bits as usize;
-        let (real, imaginary) = view.formula.folds();
-        let (mut zr, mut zi) = (BigInt::ZERO, BigInt::ZERO);
-        for n in 0..max_iterations {
-            let (r, i) = (fixed_to_f64(&zr, frac_bits), fixed_to_f64(&zi, frac_bits));
-            if r * r + i * i > ESCAPE_RADIUS_SQR {
-                return Some(n);
-            }
-            let zri = (&zr * &zi) >> (shift - 1);
-            zr = real.apply_exact(((&zr * &zr) >> shift) - ((&zi * &zi) >> shift)) + &cr;
-            zi = imaginary.apply_exact(zri) + &ci;
-        }
-        None
     }
 
     fn assert_matches_exact(
@@ -761,6 +845,7 @@ mod tests {
         ] {
             let orbit = orbit.serving(&moved, 3000, 1.0).unwrap();
             let (dx, dy) = orbit.offset_of(&moved);
+            let (dx, dy) = (dx.to_f64(), dy.to_f64());
             let pixel = moved.width().to_f64() / 16.0;
             for i in 0..256 {
                 let x = (i % 16) as f64 * pixel - 8.0 * pixel;
@@ -801,6 +886,7 @@ mod tests {
             orbit.reach,
             3000,
             orbit.points.clone(),
+            orbit.tiny.clone(),
         ));
         assert_eq!(rebuilt.points, orbit.points);
         assert_eq!(rebuilt.bla, orbit.bla);

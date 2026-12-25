@@ -1,4 +1,5 @@
 use super::*;
+use crate::deep::minibrot_near_the_tip;
 use crate::perturbation::DEEP_FOLDED;
 use crate::recolor::PACKED_INTERIOR;
 use crate::render::colorings;
@@ -51,7 +52,7 @@ fn exact_escapes(renderer: &Renderer) -> Vec<Option<usize>> {
         .map(|i| {
             let x = (i % opts.width as usize) as f64 - left;
             let y = (i / opts.width as usize) as f64 - top;
-            orbit.escape_unskipped(x * pixel, y * pixel, opts.max_iterations)
+            orbit.escape_unskipped((x * pixel, y * pixel), renderer.unit(), opts.max_iterations)
         })
         .collect()
 }
@@ -254,8 +255,30 @@ const PERIOD_3_NUCLEUS: &str =
 
 #[test]
 fn close_to_exact_past_f32_range() {
-    for zoom in [1e40.into(), 1e100.into(), 1e200.into(), crate::MAX_ZOOM] {
-        assert_close_to_exact(misiurewicz_i(zoom), 3000, 0.01);
+    for zoom in [
+        1e40.into(),
+        1e100.into(),
+        "1e500".parse().unwrap(),
+        crate::MAX_ZOOM,
+    ] {
+        assert_close_to_exact(misiurewicz_i(zoom), 6000, 0.01);
+    }
+}
+
+#[test]
+fn close_to_exact_around_minibrots_past_f64_range() {
+    assert_close_to_exact(minibrot_near_the_tip(270), 270 * 15, 0.05);
+}
+
+#[test]
+fn folded_formulas_are_exact_up_to_rounding_past_f64_range() {
+    for formula in Formula::ALL {
+        let view = Viewport {
+            zoom: "1e400".parse().unwrap(),
+            formula,
+            ..Viewport::from_f64(-2.0, 0.0, 1.0)
+        };
+        assert_exact_up_to_rounding(&view, 3000, false);
     }
 }
 
@@ -310,7 +333,8 @@ fn assert_exact_up_to_rounding(view: &Viewport, max_iterations: usize, force_dee
         let mut nudges = (1..=200).map(|k| {
             let (y, x) = (k as f64).sin_cos();
             let by = ROUNDING * k as f64 / 200.0;
-            orbit.escape_unskipped(dx * (1.0 + x * by), dy * (1.0 + y * by), max_iterations)
+            let nudged = (dx * (1.0 + x * by), dy * (1.0 + y * by));
+            orbit.escape_unskipped(nudged, renderer.unit(), max_iterations)
         });
         assert!(
             nudges.any(|nudged| nudged != *expected),

@@ -25,6 +25,8 @@ enum At {
     },
     Perturbed {
         orbit: Arc<ReferenceOrbit>,
+        /// Of offsets, as an exponent of 2
+        unit: i32,
         /// Offsets, and where those go on that a higher limit can still change
         points: Vec<(f64, f64, Option<Progress>)>,
     },
@@ -43,6 +45,7 @@ impl Points {
     /// Points by their offsets from the reference point of `orbit`.
     pub(crate) fn perturbed(
         orbit: Arc<ReferenceOrbit>,
+        unit: i32,
         offsets: impl Iterator<Item = (f64, f64)>,
     ) -> Self {
         let points: Vec<_> = offsets
@@ -50,7 +53,11 @@ impl Points {
             .collect();
         Self {
             outcomes: vec![Outcome::Undecided; points.len()],
-            at: At::Perturbed { orbit, points },
+            at: At::Perturbed {
+                orbit,
+                unit,
+                points,
+            },
         }
     }
 
@@ -76,7 +83,18 @@ impl Points {
                 .for_each(|(points, outcomes)| {
                     with_map!(*formula, M => classify::<M>(points, outcomes, max_iterations))
                 }),
-            At::Perturbed { orbit, points } => points
+            // Deep points start over, for exactly the same outcomes as from the start
+            At::Perturbed {
+                orbit,
+                unit,
+                points,
+            } if *unit != 0 => points
+                .par_iter()
+                .zip(&mut self.outcomes)
+                .for_each(|(&(x, y, _), outcome)| {
+                    *outcome = orbit.follow_deep::<false, true>((x, y), *unit, max_iterations);
+                }),
+            At::Perturbed { orbit, points, .. } => points
                 .par_iter_mut()
                 .zip(&mut self.outcomes)
                 .for_each(|((x, y, progress), outcome)| {
@@ -406,13 +424,13 @@ mod tests {
         for view in [deep, dendrite, ship] {
             let offsets = grid(0.0, 0.0, view.width().to_f64());
             let orbit = |limit| Arc::new(ReferenceOrbit::compute(&view, limit, 1.0));
-            let mut raised = Points::perturbed(orbit(100), offsets.iter().copied());
+            let mut raised = Points::perturbed(orbit(100), 0, offsets.iter().copied());
             raised.follow(100);
             for limit in [1500, 6000, 24000] {
                 let orbit = orbit(limit);
                 raised = raised.with_orbit(Some(&orbit)).unwrap();
                 raised.follow(limit);
-                let mut fresh = Points::perturbed(orbit, offsets.iter().copied());
+                let mut fresh = Points::perturbed(orbit, 0, offsets.iter().copied());
                 fresh.follow(limit);
                 assert_eq!(exactly(&raised.outcomes), exactly(&fresh.outcomes));
             }

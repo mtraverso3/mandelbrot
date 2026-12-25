@@ -22,6 +22,9 @@ impl Zoom {
         Self(Scaled::from_f64(zoom))
     }
 
+    /// The deepest zoom there is support for, 1e1000.
+    pub(crate) const MAX: Self = Self(Scaled::new(8569276860180406.0, 3269));
+
     /// The zoom that is 2 to the power of `log2`.
     pub fn from_log2(log2: f64) -> Self {
         Self::at_least_min(Scaled::exp2(log2))

@@ -3,9 +3,11 @@
 use super::{GpuError, GpuRenderer, Output};
 use crate::bla::{self, AnyTable};
 use crate::color::MAX_STOPS;
+use crate::deep::with_shared_exponent;
 use crate::formula::{Complex, Linear, Matrix};
 use crate::perturbation::fixed_to_f64;
 use crate::render::{PERTURBATION_ZOOM, Renderer, Shading};
+use crate::scaled::ldexp;
 use crate::{Formula, ReferenceOrbit};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -74,7 +76,7 @@ impl Params {
             rows: opts.height,
             max_iterations: opts.max_iterations.min(u32::MAX as usize - 1) as u32,
             last: (orbit.points_within(opts.max_iterations).len() - 1) as u32,
-            pixel_size: renderer.pixel_size() as f32,
+            pixel_size: ldexp(renderer.pixel_size(), renderer.unit()) as f32,
             left: left as f32,
             top: top as f32,
             bla_levels: orbit.bla().level_count() as u32 + 1,
@@ -88,7 +90,7 @@ impl Params {
             band_cycle: colors.band_cycle,
             band_phase: colors.band_phase,
             pixel_mantissa,
-            pixel_exponent,
+            pixel_exponent: pixel_exponent + renderer.unit(),
             use_points: 0,
             pack_escapes: (output == Output::RgbaAndEscapes) as u32,
             stops: colors.stops,
@@ -425,7 +427,16 @@ impl Tables {
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
-        let points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
+        let mut points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
+        for tiny in orbit.tiny_points_within(needs.max_iterations) {
+            let (z, exponent) = with_shared_exponent(orbit.point(tiny.index));
+            let point = &mut points[tiny.index];
+            *point = OrbitPoint {
+                z: point.z,
+                ..OrbitPoint::new(z)
+            };
+            point.exponent += exponent;
+        }
         let (mut steps, skips) = match orbit.bla() {
             AnyTable::Complex(table) => upload_steps(table, points_to_skip),
             AnyTable::Matrix(table) => upload_steps(table, points_to_skip),
