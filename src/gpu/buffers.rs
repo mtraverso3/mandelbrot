@@ -74,7 +74,7 @@ impl Params {
             pixel_size: renderer.pixel_size() as f32,
             left: left as f32,
             top: top as f32,
-            bla_levels: orbit.bla().levels().len() as u32,
+            bla_levels: orbit.bla().levels().len() as u32 + 1,
             max_skip_radius_sqr: max_skip_radius_sqr(orbit),
             // As on the CPU, whose perturbation renderer has no such test
             check_bulbs: (view.zoom < PERTURBATION_ZOOM) as u32,
@@ -123,9 +123,9 @@ fn bulb_terms(orbit: &ReferenceOrbit) -> ([f32; 4], [f32; 4]) {
 }
 
 /// Blocks are never valid further out than their first half, so the largest radius on the
-/// first merged level bounds every skip.
+/// lowest level bounds every skip.
 fn max_skip_radius_sqr(orbit: &ReferenceOrbit) -> f32 {
-    orbit.bla().levels().get(1).map_or(0.0, |level| {
+    orbit.bla().levels().first().map_or(0.0, |level| {
         level
             .iter()
             .map(|step| step.radius_sqr as f32)
@@ -360,8 +360,7 @@ impl Tables {
         let points = orbit.points_within(needs.max_iterations);
         let len = points.len();
         let table = orbit.bla().levels_within(len);
-        // The shader only skips from level 1 up, so the largest level stays behind
-        let uploaded = || table.clone().skip(1).filter(|_| *skip);
+        let uploaded = || table.clone().filter(|_| *skip);
         let limits = device.limits();
         let limit = limits
             .max_storage_buffer_binding_size

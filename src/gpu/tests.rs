@@ -411,11 +411,13 @@ fn auto_iterations_match_the_cpu() {
 #[test]
 fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
     let gpu = gpu_renderer();
-    for (view, max_iterations) in [
-        (preset("mandelbrot").unwrap(), 1500),
-        (preset("spirals").unwrap(), 6000),
-        (deep_seahorse(), 24000),
-        (misiurewicz_i(1e40), 1500),
+    for (view, max_iterations, max_shift) in [
+        (preset("mandelbrot").unwrap(), 1500, 0.2),
+        (preset("spirals").unwrap(), 6000, 0.2),
+        // Escapes here depend on rounding, and with them the probe: a picture one pixel wider
+        // shifts the CPU's own bands by 0.6
+        (deep_seahorse(), 24000, 2.0),
+        (misiurewicz_i(1e40), 1500, 0.2),
     ] {
         let opts = RenderOptions {
             width: 400,
@@ -428,7 +430,7 @@ fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
         let expected = Renderer::new(&view, &opts).color_bands();
         eprintln!("zoom {}: {actual:?}, on the CPU {expected:?}", view.zoom);
         assert!((actual.scale / expected.scale - 1.0).abs() < 0.05);
-        assert!((actual.phase - expected.phase).abs() < 0.2);
+        assert!((actual.phase - expected.phase).abs() < max_shift);
     }
 }
 
