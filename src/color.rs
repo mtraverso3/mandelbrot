@@ -150,7 +150,9 @@ impl Palette {
 
     pub(crate) fn color(self, position: f64) -> Rgb<u8> {
         let colors = self.colors();
-        let position = position.rem_euclid(PALETTE_SIZE as f64);
+        // Exact for a power of two, like `rem_euclid`, which is far slower
+        let size = PALETTE_SIZE as f64;
+        let position = position - (position / size).floor() * size;
         let index = position as usize % PALETTE_SIZE;
         let from = colors[index];
         let to = colors[(index + 1) % PALETTE_SIZE];

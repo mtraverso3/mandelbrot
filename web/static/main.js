@@ -1,4 +1,4 @@
-import init, { difference, maxZoom, refinePixels, normalizeCoordinate, pan, paletteNames, presetNames, presetView, zoomAt as zoomView } from './mandelbrot_web.js';
+import init, { difference, maxZoom, refinePixels, normalizeCoordinate, pan, paletteNames, presetNames, presetView, recolor, zoomAt as zoomView } from './mandelbrot_web.js';
 import { createAutoZoom } from './autozoom.js';
 
 const BASE_VIEW_WIDTH = 3;
@@ -42,6 +42,9 @@ const snapshot = document.createElement('canvas');
 // The last finished render, which zooming stretches until the next one is ready
 const rendered = { canvas: document.createElement('canvas'), view: null };
 let lastRenderSeconds = 0;
+// What the last finished render's pixels escaped with, `{ job, bands, normals, rows }`, to color
+// it again without iterating; `normals` is whether that includes the directions shading needs
+let escapes = null;
 const selection = $('selection');
 
 const state = {
@@ -136,6 +139,7 @@ function onGpuMessage(message) {
         } else if (job.refine) {
             dispatchRefine();
         } else {
+            Object.assign(job, { rows: 0, previewRows: 0, fullBands: [], escapes: [] });
             dispatchJob();
         }
     }
@@ -214,6 +218,7 @@ function stopRendering() {
 function render() {
     stopAutoZoom();
     stopRendering();
+    escapes = null;
     withIterations(state.view, canvas.width, canvas.height, renderBands);
 }
 
@@ -253,7 +258,37 @@ function renderBands() {
     preview.height = Math.max(1, Math.ceil(height / PREVIEW_DIVISOR));
     const passes = [{ pass: 'full', width, height }];
     if (previewHelps()) passes.unshift({ pass: 'preview', width: preview.width, height: preview.height });
-    startJob({ preview, previewRows: 0, fullBands: [] }, passes);
+    startJob({ preview, previewRows: 0, fullBands: [], escapes: [] }, passes);
+}
+
+// Whether the canvas shows a finished render whose escapes can take on the chosen colors.
+// Smoothing may still be running, but starts over with the new colors.
+function canRecolor() {
+    return escapes && !autoZoom.active
+        && (job === escapes.job || job?.elapsed !== undefined)
+        && escapes.job.view === state.view
+        && escapes.job.width === canvas.width && escapes.job.height === canvas.height
+        && (escapes.normals || state.shading !== 'normal');
+}
+
+// Shows the view in the chosen palette and shading, rendering it again only if it has to
+function updateColors() {
+    if (!canRecolor()) {
+        render();
+        return;
+    }
+    stopRendering();
+    const { bands, rows, job: { view, width, height } } = escapes;
+    job = { view, bands, started: performance.now(), onGpu: usesGpu(), width, height, rows: height };
+    escapes.job = job;
+    for (const { firstRow, packed } of rows) {
+        const pixels = recolor(packed, state.shading === 'normal', state.palette, bands[0], bands[1]);
+        const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width);
+        ctx.putImageData(image, 0, firstRow);
+    }
+    keepRendered(view);
+    smooth('full', bands);
+    updateStatus();
 }
 
 // Renders the view at `scale` times the canvas size, off screen, and downloads it
@@ -332,7 +367,7 @@ function onBand(worker, band) {
     dispatch();
 }
 
-function drawBand({ pass, pixels, width, firstRow, rowCount, bands }) {
+function drawBand({ pass, pixels, width, firstRow, rowCount, bands, escapes: packed }) {
     const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width, rowCount);
     if (pass === 'preview') {
         job.preview.getContext('2d').putImageData(image, 0, firstRow);
@@ -347,21 +382,32 @@ function drawBand({ pass, pixels, width, firstRow, rowCount, bands }) {
     const target = pass === 'full' ? ctx : job.target.getContext('2d');
     target.putImageData(image, 0, firstRow);
     job.rows += rowCount;
-    if (pass === 'full') job.fullBands.push({ image, firstRow });
+    if (pass === 'full') {
+        job.fullBands.push({ image, firstRow });
+        job.escapes.push({ packed, firstRow });
+    }
     if (job.rows === job.height) {
         if (pass === 'full') {
             keepRendered(state.view);
             lastRenderSeconds = (performance.now() - job.started) / 1000;
+            escapes = { job, bands, normals: state.shading === 'normal', rows: job.escapes };
+            // Only late previews need these
+            job.fullBands = [];
         }
         if (pass === 'full' || pass === 'keyframe') state.bands = bands;
-        const samples = pass === 'keyframe' ? 1 : antialiasSamples();
-        if (samples > 1) {
-            startRefine(pass, bands, samples);
-        } else {
-            finishPass(pass);
-        }
+        smooth(pass, bands);
     }
     updateStatus();
+}
+
+// Smooths a pass once all its rows are drawn, or finishes it where that is turned off
+function smooth(pass, bands) {
+    const samples = pass === 'keyframe' ? 1 : antialiasSamples();
+    if (samples > 1) {
+        startRefine(pass, bands, samples);
+    } else {
+        finishPass(pass);
+    }
 }
 
 function finishPass(pass) {
@@ -810,6 +856,7 @@ function toggleAutoZoom() {
         render();
     } else {
         stopRendering();
+        escapes = null;
         autoZoom.start();
     }
 }
@@ -838,7 +885,7 @@ function setupControls() {
     $('shading').addEventListener('change', (event) => {
         state.shading = event.target.value;
         writeUrl(false);
-        render();
+        updateColors();
     });
     const paletteSelect = $('palette');
     for (const name of paletteNames()) {
@@ -847,7 +894,7 @@ function setupControls() {
     paletteSelect.addEventListener('change', () => {
         state.palette = paletteSelect.value;
         writeUrl(false);
-        render();
+        updateColors();
     });
     $('backend').addEventListener('change', (event) => {
         state.backend = event.target.value;

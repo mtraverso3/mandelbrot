@@ -54,12 +54,13 @@ self.onmessage = async ({ data: job }) => {
                 view.x, view.y, view.zoom,
                 width, height, iterations, normal, palette,
                 used[0], used[1],
-                (firstRow, pixels) => {
+                pass === 'full',
+                (firstRow, pixels, escapes) => {
                     const band = {
                         kind: 'band', generation, pass, pixels, width, firstRow,
-                        rowCount: pixels.length / 4 / width, bands: used,
+                        rowCount: pixels.length / 4 / width, bands: used, escapes,
                     };
-                    self.postMessage(band, [pixels.buffer]);
+                    self.postMessage(band, escapes ? [pixels.buffer, escapes.buffer] : [pixels.buffer]);
                 },
             );
             if (!finished) return;

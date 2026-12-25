@@ -1,4 +1,5 @@
 use super::*;
+use crate::recolor::PACKED_INTERIOR;
 use crate::{Palette, RenderOptions, Viewport, preset, render};
 
 fn samples(
@@ -477,6 +478,59 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
                 (1..actual.len()).contains(&inside),
                 "boundary should cross the view"
             );
+        }
+    }
+}
+
+/// Recoloring runs on the CPU from what the GPU packed.
+#[test]
+fn recolored_escapes_match_a_fresh_render() {
+    let gpu = GpuRenderer::new().unwrap();
+    let views = [
+        (preset("mandelbrot").unwrap(), 1500),
+        (preset("spirals").unwrap(), 6000),
+        (deep_seahorse(), 24000),
+        (misiurewicz_i(1e40), 3000),
+        // Around 300,000 iterations, where f32 keeps little of the fraction
+        (Viewport::from_f64(-0.75, 1e-5, 1e10), 400_000),
+    ];
+    for (view, max_iterations) in views {
+        let opts = RenderOptions {
+            width: 37,
+            height: 23,
+            max_iterations,
+            ..RenderOptions::default()
+        };
+        let renderer = Renderer::new(&view, &opts);
+        let mut escapes = Vec::new();
+        let finished = pollster::block_on(gpu.render_rows_and_escapes(
+            &renderer,
+            || false,
+            |_, _, packed| escapes.extend_from_slice(packed),
+        ));
+        assert!(finished.unwrap());
+        assert_eq!(escapes.len(), 37 * 23);
+        let escaped = escapes.iter().filter(|&&e| e != PACKED_INTERIOR).count();
+        assert!(escaped * 4 > escapes.len(), "zoom {:e}", view.zoom);
+
+        for palette in Palette::ALL {
+            for shading in [Shading::Flat, Shading::Normal] {
+                let opts = RenderOptions {
+                    palette,
+                    shading,
+                    ..opts
+                };
+                let fresh = gpu.render(&view, &opts).unwrap();
+                let recolored = crate::recolor(&escapes, renderer.color_bands(), palette, shading);
+                for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
+                    let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
+                    assert!(
+                        close,
+                        "pixel {i} at zoom {:e}, {palette:?}, {shading:?}: {a:?}, {b:?}",
+                        view.zoom
+                    );
+                }
+            }
         }
     }
 }

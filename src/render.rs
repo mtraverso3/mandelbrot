@@ -1,6 +1,7 @@
 use crate::Coordinate;
 use crate::color::{self, INTERIOR, Palette};
 use crate::perturbation::{Contraction, ReferenceOrbit};
+use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 use std::cmp::Ordering;
@@ -96,6 +97,17 @@ const LIGHT_ANGLE_DEGREES: f64 = 45.0;
 pub struct ColorBands {
     pub scale: f64,
     pub phase: f64,
+}
+
+impl ColorBands {
+    pub(crate) fn position(self, smooth_iterations: f64) -> f64 {
+        smooth_iterations / self.scale + self.phase
+    }
+}
+
+pub(crate) fn light_direction() -> (f64, f64) {
+    let angle = LIGHT_ANGLE_DEGREES.to_radians();
+    (angle.cos(), angle.sin())
 }
 
 /// What a coarse grid of a view's points tells about it.
@@ -410,20 +422,58 @@ impl Renderer {
     }
 
     pub fn render_rows(&self, first_row: u32, rows: &mut [u8]) {
-        let row_len = self.opts.width as usize * 3;
-        if row_len == 0 || rows.is_empty() {
+        if self.opts.width == 0 || rows.is_empty() {
             return;
         }
+        self.check_rows(first_row, rows.len(), 3);
+        let frame = &self.frame;
+        let (pixels, _) = rows.as_chunks_mut::<3>();
+        match self.opts.shading {
+            Shading::Flat => {
+                self.map_rows::<false, _>(first_row, pixels, |e| frame.color::<false>(e).0)
+            }
+            Shading::Normal => {
+                self.map_rows::<true, _>(first_row, pixels, |e| frame.color::<true>(e).0)
+            }
+        }
+    }
+
+    /// Like [`Renderer::render_rows`], but keeps what [`crate::recolor`] needs to color the
+    /// pixels.
+    pub fn render_escapes(&self, first_row: u32, escapes: &mut [PackedEscape]) {
+        if self.opts.width == 0 || escapes.is_empty() {
+            return;
+        }
+        self.check_rows(first_row, escapes.len(), 1);
+        match self.opts.shading {
+            Shading::Flat => self.map_rows::<false, _>(first_row, escapes, |e| {
+                e.map_or(PACKED_INTERIOR, |e| pack(e.smooth_iterations(), (1.0, 0.0)))
+            }),
+            Shading::Normal => self.map_rows::<true, _>(first_row, escapes, |e| {
+                e.map_or(PACKED_INTERIOR, |e| pack(e.smooth_iterations(), e.normal()))
+            }),
+        }
+    }
+
+    fn check_rows(&self, first_row: u32, len: usize, pixel_len: usize) {
+        let row_len = self.opts.width as usize * pixel_len;
         assert!(
-            rows.len().is_multiple_of(row_len)
-                && first_row as usize + rows.len() / row_len <= self.opts.height as usize,
+            len.is_multiple_of(row_len)
+                && first_row as usize + len / row_len <= self.opts.height as usize,
             "row buffer must hold whole rows within the image"
         );
-        match (self.opts.shading, &self.orbit) {
-            (Shading::Flat, None) => self.render_direct::<false>(first_row, rows),
-            (Shading::Normal, None) => self.render_direct::<true>(first_row, rows),
-            (Shading::Flat, Some(orbit)) => self.render_perturbed::<false>(orbit, first_row, rows),
-            (Shading::Normal, Some(orbit)) => self.render_perturbed::<true>(orbit, first_row, rows),
+    }
+
+    /// Fills whole rows with `pixel` of each pixel's escape.
+    fn map_rows<const NORMAL: bool, T: Send>(
+        &self,
+        first_row: u32,
+        rows: &mut [T],
+        pixel: impl Fn(Option<&Escape>) -> T + Sync,
+    ) {
+        match &self.orbit {
+            None => self.map_direct::<NORMAL, T>(first_row, rows, pixel),
+            Some(orbit) => self.map_perturbed::<NORMAL, T>(orbit, first_row, rows, pixel),
         }
     }
 
@@ -470,40 +520,44 @@ impl Renderer {
             .collect()
     }
 
-    fn render_direct<const NORMAL: bool>(&self, first_row: u32, rows: &mut [u8]) {
+    fn map_direct<const NORMAL: bool, T: Send>(
+        &self,
+        first_row: u32,
+        rows: &mut [T],
+        pixel: impl Fn(Option<&Escape>) -> T + Sync,
+    ) {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
-        rows.par_chunks_mut(self.opts.width as usize * 3)
+        rows.par_chunks_mut(self.opts.width as usize)
             .enumerate()
             .for_each(|(offset, row)| {
                 let ci = frame.imag(first_row as usize + offset);
-                for (block, pixels) in row.chunks_mut(3 * LANES).enumerate() {
+                for (block, pixels) in row.chunks_mut(LANES).enumerate() {
                     let cr = std::array::from_fn(|lane| frame.real(block * LANES + lane));
                     let escapes = escape_lanes::<NORMAL>(&cr, &[ci; LANES], max_iterations);
-                    let (pixels, _) = pixels.as_chunks_mut::<3>();
-                    for (pixel, escape) in pixels.iter_mut().zip(&escapes) {
-                        *pixel = frame.color::<NORMAL>(escape.as_ref()).0;
+                    for (out, escape) in pixels.iter_mut().zip(&escapes) {
+                        *out = pixel(escape.as_ref());
                     }
                 }
             });
     }
 
-    fn render_perturbed<const NORMAL: bool>(
+    fn map_perturbed<const NORMAL: bool, T: Send>(
         &self,
         orbit: &ReferenceOrbit,
         first_row: u32,
-        rows: &mut [u8],
+        rows: &mut [T],
+        pixel: impl Fn(Option<&Escape>) -> T + Sync,
     ) {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
-        rows.par_chunks_mut(self.opts.width as usize * 3)
+        rows.par_chunks_mut(self.opts.width as usize)
             .enumerate()
             .for_each(|(offset, row)| {
                 let dci = frame.offset_y(first_row as usize + offset);
-                let (pixels, _) = row.as_chunks_mut::<3>();
-                for (x, pixel) in pixels.iter_mut().enumerate() {
+                for (x, out) in row.iter_mut().enumerate() {
                     let escape = orbit.escape::<NORMAL>(frame.offset_x(x), dci, max_iterations);
-                    *pixel = frame.color::<NORMAL>(escape.as_ref()).0;
+                    *out = pixel(escape.as_ref());
                 }
             });
     }
@@ -596,7 +650,6 @@ struct Frame {
 
 impl Frame {
     fn new(view: &Viewport, opts: &RenderOptions) -> Self {
-        let angle = LIGHT_ANGLE_DEGREES.to_radians();
         Self {
             left: opts.width as f64 / 2.0,
             top: opts.height as f64 / 2.0,
@@ -607,7 +660,7 @@ impl Frame {
                 scale: zoom_band_scale(view.zoom),
                 phase: 0.0,
             },
-            light: (angle.cos(), angle.sin()),
+            light: light_direction(),
             palette: opts.palette,
         }
     }
@@ -655,7 +708,7 @@ impl Frame {
     }
 
     fn smooth_position(&self, smooth_iterations: f64) -> f64 {
-        smooth_iterations / self.bands.scale + self.bands.phase
+        self.bands.position(smooth_iterations)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Host-side mirrors of the shader's structs, and the buffers one render binds.
 
-use super::{GpuError, GpuRenderer};
+use super::{GpuError, GpuRenderer, Output};
 use crate::ReferenceOrbit;
 use crate::color::PALETTE_SIZE;
 use crate::perturbation::{fixed_to_f64, precision_bits};
@@ -37,7 +37,8 @@ pub(super) struct Params {
     pixel_mantissa: f32,
     pixel_exponent: i32,
     pub(super) use_points: u32,
-    _padding: [u32; 2],
+    pack_escapes: u32,
+    _padding: u32,
     cardioid: [f32; 4],
     bulb: [f32; 4],
     palette: [[f32; 4]; PALETTE_SIZE],
@@ -45,7 +46,12 @@ pub(super) struct Params {
 
 impl Params {
     /// Parameters for the first slice of the whole image; bands set their own rows.
-    pub(super) fn new(renderer: &Renderer, orbit: &ReferenceOrbit, slice_steps: u32) -> Self {
+    pub(super) fn new(
+        renderer: &Renderer,
+        orbit: &ReferenceOrbit,
+        slice_steps: u32,
+        output: Output,
+    ) -> Self {
         let opts = renderer.options();
         let view = renderer.view();
         let bands = renderer.color_bands();
@@ -77,7 +83,8 @@ impl Params {
             pixel_mantissa,
             pixel_exponent,
             use_points: 0,
-            _padding: [0; 2],
+            pack_escapes: (output == Output::RgbaAndEscapes) as u32,
+            _padding: 0,
             cardioid,
             bulb,
             palette: opts
@@ -241,6 +248,7 @@ impl Buffers {
         orbit: &ReferenceOrbit,
         skip: bool,
         pixels: usize,
+        output: Output,
     ) -> Result<Self, GpuError> {
         let device = &gpu.device;
         let table = if skip { orbit.bla().levels() } else { &[] };
@@ -292,7 +300,8 @@ impl Buffers {
         let states = buffer("states", pixels * STATE_SIZE, Usage::STORAGE);
         let sample_size = pixels * size_of::<Sample>();
         let samples = buffer("samples", sample_size, Usage::STORAGE | Usage::COPY_SRC);
-        let rgba = buffer("pixels", pixels * 4, Usage::STORAGE | Usage::COPY_SRC);
+        let colored_size = pixels * output.colored_size();
+        let colored = buffer("pixels", colored_size, Usage::STORAGE | Usage::COPY_SRC);
         let unfinished = buffer(
             "unfinished",
             4,
@@ -311,7 +320,7 @@ impl Buffers {
             &states,
             &samples,
             &unfinished,
-            &rgba,
+            &colored,
             &points,
         ];
         let entries: Vec<_> = bindings
@@ -330,7 +339,7 @@ impl Buffers {
         Ok(Self {
             params,
             samples,
-            pixels: rgba,
+            pixels: colored,
             unfinished,
             readback,
             unfinished_readback,

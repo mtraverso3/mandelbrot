@@ -4,6 +4,7 @@ mod buffers;
 #[cfg(test)]
 mod tests;
 
+use crate::PackedEscape;
 use crate::ReferenceOrbit;
 use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Shading,
@@ -41,6 +42,7 @@ const CHUNKING: Chunking = Chunking {
     slice_steps: 4096,
 };
 const POINT_ROW: usize = 1024;
+const RGBA_SIZE: usize = 4;
 
 #[derive(Debug)]
 pub enum GpuError {
@@ -106,8 +108,28 @@ impl Variant {
 #[derive(Clone, Copy, PartialEq)]
 enum Output {
     Rgba,
+    /// All of the band's colors, then all of its packed escapes
+    RgbaAndEscapes,
     /// Raw escapes, for probing and for comparing against exact iteration in tests
     Samples,
+}
+
+impl Output {
+    /// Bytes per pixel the color pass writes.
+    fn colored_size(self) -> usize {
+        match self {
+            Self::RgbaAndEscapes => RGBA_SIZE + size_of::<PackedEscape>(),
+            _ => RGBA_SIZE,
+        }
+    }
+
+    /// Bytes per pixel read back.
+    fn size(self) -> usize {
+        match self {
+            Self::Samples => size_of::<Sample>(),
+            _ => self.colored_size(),
+        }
+    }
 }
 
 pub struct GpuRenderer {
@@ -399,6 +421,29 @@ impl GpuRenderer {
         .await
     }
 
+    /// Like [`GpuRenderer::render_rows`], but also passes `on_rows` what [`crate::recolor`]
+    /// needs to color the rows again.
+    pub async fn render_rows_and_escapes(
+        &self,
+        renderer: &Renderer,
+        cancelled: impl Fn() -> bool,
+        mut on_rows: impl FnMut(u32, &[u8], &[PackedEscape]),
+    ) -> Result<bool, GpuError> {
+        self.run(
+            renderer,
+            Variant::new(renderer),
+            CHUNKING,
+            Output::RgbaAndEscapes,
+            &cancelled,
+            &mut |first_row, bytes| {
+                let pixels = bytes.len() / Output::RgbaAndEscapes.size();
+                let (rgba, escapes) = bytes.split_at(pixels * RGBA_SIZE);
+                on_rows(first_row, rgba, bytemuck::cast_slice(escapes));
+            },
+        )
+        .await
+    }
+
     /// Renders arbitrary points, in pixels from the image's top left, a band at a time.
     pub async fn render_points(
         &self,
@@ -415,8 +460,9 @@ impl GpuRenderer {
             return Ok(true);
         }
         let variant = Variant::new(renderer);
-        let (iterate, buffers, mut params) =
-            self.prepare(renderer, variant, CHUNKING, capacity).await?;
+        let (iterate, buffers, mut params) = self
+            .prepare(renderer, variant, CHUNKING, Output::Rgba, capacity)
+            .await?;
         params.use_points = 1;
         params.width = POINT_ROW as u32;
         let mut points = points;
@@ -466,7 +512,7 @@ impl GpuRenderer {
         }
         let band_rows = (chunking.band_pixels / width).clamp(1, height);
         let (iterate, buffers, mut params) = self
-            .prepare(renderer, variant, chunking, band_rows * width)
+            .prepare(renderer, variant, chunking, output, band_rows * width)
             .await?;
 
         for first_row in (0..height).step_by(band_rows) {
@@ -489,6 +535,7 @@ impl GpuRenderer {
         renderer: &Renderer,
         variant: Variant,
         chunking: Chunking,
+        output: Output,
         pixels: usize,
     ) -> Result<(&wgpu::ComputePipeline, Buffers, Params), GpuError> {
         let view = renderer.view();
@@ -502,11 +549,11 @@ impl GpuRenderer {
             )),
         };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let buffers = Buffers::new(self, &orbit, variant.skip, pixels)?;
+        let buffers = Buffers::new(self, &orbit, variant.skip, pixels, output)?;
         if scope.pop().await.is_some() {
             return Err(GpuError::OutOfMemory);
         }
-        let params = Params::new(renderer, &orbit, chunking.slice_steps);
+        let params = Params::new(renderer, &orbit, chunking.slice_steps, output);
         Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
@@ -529,11 +576,7 @@ impl GpuRenderer {
             }
             params.first_slice = 0;
         }
-        let pixel_size = match output {
-            Output::Rgba => 4,
-            Output::Samples => size_of::<Sample>(),
-        };
-        let size = (params.rows * params.width) as u64 * pixel_size as u64;
+        let size = (params.rows * params.width) as u64 * output.size() as u64;
         self.read(&buffers.readback, size, on_output).await?;
         Ok(true)
     }
@@ -557,7 +600,7 @@ impl GpuRenderer {
             params.rows.div_ceil(WORKGROUP_SIZE),
         );
         let mut passes = vec![iterate];
-        if output == Output::Rgba {
+        if output != Output::Samples {
             passes.push(&self.color);
         }
         for pipeline in passes {
@@ -566,11 +609,11 @@ impl GpuRenderer {
             pass.set_bind_group(0, &buffers.bind_group, &[]);
             pass.dispatch_workgroups(workgroups.0, workgroups.1, 1);
         }
-        let (source, pixel_size) = match output {
-            Output::Rgba => (&buffers.pixels, 4),
-            Output::Samples => (&buffers.samples, size_of::<Sample>() as u64),
+        let source = match output {
+            Output::Samples => &buffers.samples,
+            _ => &buffers.pixels,
         };
-        let size = (params.rows * params.width) as u64 * pixel_size;
+        let size = (params.rows * params.width) as u64 * output.size() as u64;
         encoder.copy_buffer_to_buffer(&buffers.unfinished, 0, &buffers.unfinished_readback, 0, 4);
         encoder.copy_buffer_to_buffer(source, 0, &buffers.readback, 0, size);
         self.queue.submit([encoder.finish()]);

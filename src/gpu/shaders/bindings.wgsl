@@ -22,6 +22,7 @@ struct Params {
     pixel_mantissa: f32,
     pixel_exponent: i32,
     use_points: u32,
+    pack_escapes: u32,
     // The main cardioid's and period-2 bulb's equations expanded around the view's center,
     // so each pixel only adds small terms in its offset: see `in_main_cardioid_or_bulb`
     cardioid: vec4<f32>,
@@ -84,7 +85,7 @@ const UNDECIDED: u32 = 0xfffffffeu;
 @group(0) @binding(4) var<storage, read_write> states: array<State>;
 @group(0) @binding(5) var<storage, read_write> samples: array<Sample>;
 @group(0) @binding(6) var<storage, read_write> unfinished: atomic<u32>;
-// RGBA8
+// RGBA8 of every pixel, then their packed escapes in pairs if params.pack_escapes is set
 @group(0) @binding(7) var<storage, read_write> pixels: array<u32>;
 @group(0) @binding(8) var<storage, read> points: array<vec2<f32>>;
 

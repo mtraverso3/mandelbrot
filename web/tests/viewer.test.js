@@ -49,6 +49,17 @@ for (const gpu of [false, true]) {
             await assertDraws(await viewer.open('#p=seahorse-spiral', { antialias: '2' }));
         });
 
+        test('recolors to what a fresh render shows', async () => {
+            const page = await viewer.open('#p=spirals');
+            const shown = await pixels(page);
+            await page.selectOption('#palette', 'ocean', { force: true });
+            const recolored = await pixels(page);
+            const fresh = await pixels(await viewer.open('#p=spirals&c=ocean'));
+            assert.notDeepEqual(recolored, shown);
+            assert.ok(recolored.every((value, i) => Math.abs(value - fresh[i]) <= 2));
+            await assertDraws(page);
+        });
+
         test('zooms and pans', async () => {
             const page = await viewer.open('#p=seahorse-spiral');
             const start = await pixels(page);
