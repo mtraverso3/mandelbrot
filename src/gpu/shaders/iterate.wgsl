@@ -16,17 +16,38 @@ const CONTRACTION_CAP_EXPONENT: i32 = 332;
 const MIN_DISTANCE: f32 = 0.00390625;
 const MAX_DISTANCE: f32 = 256.0;
 
+const WORKGROUP_PIXELS: u32 = 64u;
+
+/// The first pass takes on every pixel, and the ones after it those still unfinished. Packed
+/// together, these keep whole workgroups busy, which otherwise wait for their slowest pixel.
 @compute @workgroup_size(8, 8)
-fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= params.width || id.y >= params.rows {
+fn iterate(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(workgroup_id) workgroup: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
+    var index = id.y * params.width + id.x;
+    if slice.first == 0u {
+        let at = workgroup.x * WORKGROUP_PIXELS + local_index;
+        if at >= atomicLoad(&unfinished.count) {
+            return;
+        }
+        index = unfinished.pixels[at];
+    } else if params.use_points != 0u {
+        // Neighbors in the list of points are often neighbors in the image too
+        let workgroups_across = params.width / 8u;
+        index = (workgroup.y * workgroups_across + workgroup.x) * WORKGROUP_PIXELS + local_index;
+        if index >= params.width * params.rows {
+            return;
+        }
+    } else if id.x >= params.width || id.y >= params.rows {
         return;
     }
-    let index = id.y * params.width + id.x;
-    let grid = vec2(f32(id.x), f32(params.first_row + id.y));
+    let grid = vec2(f32(index % params.width), f32(params.first_row + index / params.width));
     let pixel = select(grid, points[index], params.use_points != 0u) - vec2(params.left, params.top);
     let dc = pixel * params.pixel_size;
     var state: State;
-    if params.first_slice != 0u {
+    if slice.first != 0u {
         state = State(
             vec2(0.0),
             vec2(1.0, 0.0),
@@ -43,17 +64,12 @@ fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         if params.check_bulbs != 0u && in_main_cardioid_or_bulb(dc) {
             samples[index] = Sample(INTERIOR, 0.0, vec2(0.0));
-            state.done = 1u;
-            states[index] = state;
             return;
         }
     } else {
         state = states[index];
-        if state.done != 0u {
-            return;
-        }
     }
-    for (var step = 0u; step < params.slice_steps && state.n < params.max_iterations; step++) {
+    for (var step = 0u; step < slice.steps && state.n < params.max_iterations; step++) {
         if DEEP && state.delta_exponent < 0 {
             state = deep_step(state, index, pixel);
             if state.done != 0u {
@@ -67,7 +83,7 @@ fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
             level = skip_level(state.m, delta_sqr, params.max_iterations - state.n);
         }
         if level >= 0 {
-            let range = bla_levels[level];
+            let range = params.skips[level];
             let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
             state.delta = mul(skip.a, state.delta) + mul(skip.b, dc);
             if DETECT_INTERIOR && contract(&state, skip.a, 0) {
@@ -121,15 +137,17 @@ fn iterate(@builtin(global_invocation_id) id: vec3<u32>) {
         state.n++;
     }
 
-    if state.done == 0u {
-        if state.n >= params.max_iterations {
-            samples[index] = Sample(UNDECIDED, 0.0, vec2(0.0));
-            state.done = 1u;
-        } else {
-            atomicAdd(&unfinished, 1u);
-        }
+    if state.done != 0u {
+        return;
+    }
+    if state.n >= params.max_iterations {
+        samples[index] = Sample(UNDECIDED, 0.0, vec2(0.0));
+        return;
     }
     states[index] = state;
+    let at = atomicAdd(&left_over.count, 1u);
+    atomicMax(&left_over.workgroups, at / WORKGROUP_PIXELS + 1u);
+    left_over.pixels[at] = index;
 }
 
 fn finish_interior(state_in: State, index: u32) -> State {
@@ -166,7 +184,7 @@ fn skip_level(m: u32, delta_sqr: f32, budget: u32) -> i32 {
     // Level 0 saves nothing over a plain step, and is implied by level 1 since a merged block
     // is never valid further out than its first half
     for (var level = 1u; level <= aligned; level++) {
-        let range = bla_levels[level];
+        let range = params.skips[level];
         let j = index >> level;
         if j >= range.y || (1u << level) > budget || delta_sqr >= bla[range.x + j].radius_sqr {
             break;

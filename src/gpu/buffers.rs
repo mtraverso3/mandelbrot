@@ -12,6 +12,14 @@ use wgpu::util::DeviceExt;
 
 /// Size of `State` in the shader.
 const STATE_SIZE: usize = 72;
+/// More than any orbit that fits a buffer has.
+const MAX_SKIP_LEVELS: usize = 32;
+/// Iterate passes in one submission, at most.
+pub(super) const MAX_PASSES: usize = 5;
+/// Uniform offsets have to be multiples of this.
+pub(super) const SLICE_STRIDE: usize = 256;
+/// Bytes ahead of the pixels in `Unfinished`.
+const UNFINISHED_HEADER: usize = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -24,8 +32,6 @@ pub(super) struct Params {
     pixel_size: f32,
     left: f32,
     top: f32,
-    slice_steps: u32,
-    pub(super) first_slice: u32,
     bla_levels: u32,
     max_skip_radius_sqr: f32,
     check_bulbs: u32,
@@ -41,24 +47,20 @@ pub(super) struct Params {
     stops: u32,
     ambient_light: f32,
     light_boost: f32,
-    _padding: [u32; 2],
     cardioid: [f32; 4],
     bulb: [f32; 4],
     interior: [f32; 4],
     outline: [f32; 4],
     palette: [[f32; 4]; MAX_STOPS],
+    skips: [[u32; 4]; MAX_SKIP_LEVELS],
 }
 
 impl Params {
-    /// Parameters for the first slice of the whole image; bands set their own rows.
-    pub(super) fn new(
-        renderer: &Renderer,
-        orbit: &ReferenceOrbit,
-        slice_steps: u32,
-        output: Output,
-    ) -> Self {
+    /// Parameters for the whole image; bands set their own rows.
+    pub(super) fn new(renderer: &Renderer, buffers: &Buffers, output: Output) -> Self {
         let opts = renderer.options();
         let view = renderer.view();
+        let Tables { orbit, skips, .. } = &buffers.tables;
         let colors = renderer.shader_colors();
         let (pixel_mantissa, pixel_exponent) = split(renderer.pixel_size());
         let (left, top) = renderer.origin();
@@ -72,8 +74,6 @@ impl Params {
             pixel_size: renderer.pixel_size() as f32,
             left: left as f32,
             top: top as f32,
-            slice_steps,
-            first_slice: 1,
             bla_levels: orbit.bla().levels().len() as u32,
             max_skip_radius_sqr: max_skip_radius_sqr(orbit),
             // As on the CPU, whose perturbation renderer has no such test
@@ -90,12 +90,12 @@ impl Params {
             stops: colors.stops,
             ambient_light: colors.ambient_light,
             light_boost: colors.light_boost,
-            _padding: [0; 2],
             cardioid,
             bulb,
             interior: colors.interior,
             outline: colors.outline,
             palette: colors.palette,
+            skips: *skips,
         }
     }
 }
@@ -214,6 +214,25 @@ pub(super) struct Sample {
     outward: [f32; 2],
 }
 
+/// Mirrors `Slice` in the shader, padded to [`SLICE_STRIDE`].
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Slice {
+    steps: u32,
+    first: u32,
+    _padding: [u32; SLICE_STRIDE / 4 - 2],
+}
+
+impl Slice {
+    pub(super) fn new(steps: u32, first: bool) -> Self {
+        Self {
+            steps,
+            first: first as u32,
+            _padding: [0; SLICE_STRIDE / 4 - 2],
+        }
+    }
+}
+
 /// What a render needs buffers for.
 pub(super) struct Needs {
     pub(super) orbit: Arc<ReferenceOrbit>,
@@ -229,7 +248,8 @@ pub(super) struct Needs {
 pub(super) struct Buffers {
     tables: Tables,
     pub(super) targets: Targets,
-    pub(super) bind_group: wgpu::BindGroup,
+    /// Passes take turns with these, as each takes on what the one before left unfinished
+    pub(super) bind_groups: [wgpu::BindGroup; 2],
 }
 
 impl Buffers {
@@ -255,33 +275,48 @@ impl Buffers {
             None => Tables::new(gpu, needs)?,
         };
         let targets = targets.unwrap_or_else(|| Targets::new(&gpu.device, needs.pixels));
-        let bind_group = bind(gpu, &tables, &targets);
+        let [a, b] = &targets.unfinished;
+        let bind_groups = [(b, a), (a, b)]
+            .map(|(unfinished, left_over)| bind(gpu, &tables, &targets, unfinished, left_over));
         Ok(Self {
             tables,
             targets,
-            bind_group,
+            bind_groups,
         })
     }
 }
 
-fn bind(gpu: &GpuRenderer, tables: &Tables, targets: &Targets) -> wgpu::BindGroup {
+fn bind(
+    gpu: &GpuRenderer,
+    tables: &Tables,
+    targets: &Targets,
+    unfinished: &wgpu::Buffer,
+    left_over: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    // One at a time, picked by the offset it is bound with
+    let slice = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        buffer: &targets.slices,
+        offset: 0,
+        size: wgpu::BufferSize::new(SLICE_STRIDE as u64),
+    });
     let bindings = [
-        &targets.params,
-        &tables.points,
-        &tables.steps,
-        &tables.levels,
-        &targets.states,
-        &targets.samples,
-        &targets.unfinished,
-        &targets.pixels,
-        &targets.points,
+        targets.params.as_entire_binding(),
+        tables.points.as_entire_binding(),
+        tables.steps.as_entire_binding(),
+        slice,
+        targets.states.as_entire_binding(),
+        targets.samples.as_entire_binding(),
+        unfinished.as_entire_binding(),
+        targets.pixels.as_entire_binding(),
+        targets.points.as_entire_binding(),
+        left_over.as_entire_binding(),
     ];
     let entries: Vec<_> = bindings
-        .iter()
+        .into_iter()
         .enumerate()
-        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+        .map(|(binding, resource)| wgpu::BindGroupEntry {
             binding: binding as u32,
-            resource: buffer.as_entire_binding(),
+            resource,
         })
         .collect();
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -294,10 +329,11 @@ fn bind(gpu: &GpuRenderer, tables: &Tables, targets: &Targets) -> wgpu::BindGrou
 /// In the browser, dropping a buffer leaves it to the garbage collector, which cannot see how
 /// much GPU memory it holds, so buffers are freed as soon as nothing uses them.
 macro_rules! free_on_drop {
-    ($owner:ty: $($buffer:ident),+) => {
+    ($owner:ty: $($buffer:ident),+ $(; $buffers:ident)?) => {
         impl Drop for $owner {
             fn drop(&mut self) {
                 $(self.$buffer.destroy();)+
+                $(self.$buffers.iter().for_each(wgpu::Buffer::destroy);)?
             }
         }
     };
@@ -311,10 +347,11 @@ struct Tables {
     skip: bool,
     points: wgpu::Buffer,
     steps: wgpu::Buffer,
-    levels: wgpu::Buffer,
+    /// `Params::skips`
+    skips: [[u32; 4]; MAX_SKIP_LEVELS],
 }
 
-free_on_drop!(Tables: points, steps, levels);
+free_on_drop!(Tables: points, steps);
 
 impl Tables {
     fn new(gpu: &GpuRenderer, needs: &Needs) -> Result<Self, GpuError> {
@@ -336,9 +373,9 @@ impl Tables {
         }
         let points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
         let mut steps = Vec::new();
-        let mut levels = vec![[0u32; 2]];
-        for level in uploaded() {
-            levels.push([steps.len() as u32, level.len() as u32]);
+        let mut skips = [[0; 4]; MAX_SKIP_LEVELS];
+        for (skip, level) in skips[1..].iter_mut().zip(uploaded()) {
+            *skip = [steps.len() as u32, level.len() as u32, 0, 0];
             steps.extend(level.iter().map(Step::new));
         }
         if steps.is_empty() {
@@ -358,7 +395,7 @@ impl Tables {
             skip: *skip,
             points: init("orbit", bytemuck::cast_slice(&points)),
             steps: init("bla", bytemuck::cast_slice(&steps)),
-            levels: init("bla levels", bytemuck::cast_slice(&levels)),
+            skips,
         })
     }
 
@@ -376,14 +413,19 @@ pub(super) struct Targets {
     states: wgpu::Buffer,
     pub(super) samples: wgpu::Buffer,
     pub(super) pixels: wgpu::Buffer,
-    pub(super) unfinished: wgpu::Buffer,
+    pub(super) slices: wgpu::Buffer,
+    /// Which pixels a pass left unfinished, and those of the pass before
+    pub(super) unfinished: [wgpu::Buffer; 2],
+    /// Workgroups of the next pass
+    pub(super) dispatch: wgpu::Buffer,
     pub(super) readback: wgpu::Buffer,
     pub(super) unfinished_readback: wgpu::Buffer,
     pub(super) points: wgpu::Buffer,
 }
 
 free_on_drop!(
-    Targets: params, states, samples, pixels, unfinished, readback, unfinished_readback, points
+    Targets: params, states, samples, pixels, slices, dispatch, readback, unfinished_readback,
+    points; unfinished
 );
 
 impl Targets {
@@ -403,7 +445,8 @@ impl Targets {
         let sample_size = capacity * Output::Samples.size();
         let colored_size = capacity * Output::RgbaAndEscapes.size();
         let read = Usage::MAP_READ | Usage::COPY_DST;
-        let counter = Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST;
+        let list = Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST;
+        let unfinished = || buffer("unfinished", UNFINISHED_HEADER + capacity * 4, list);
         Self {
             capacity,
             params: buffer(
@@ -414,7 +457,17 @@ impl Targets {
             states: buffer("states", capacity * STATE_SIZE, Usage::STORAGE),
             samples: buffer("samples", sample_size, Usage::STORAGE | Usage::COPY_SRC),
             pixels: buffer("pixels", colored_size, Usage::STORAGE | Usage::COPY_SRC),
-            unfinished: buffer("unfinished", 4, counter),
+            slices: buffer(
+                "slices",
+                MAX_PASSES * SLICE_STRIDE,
+                Usage::UNIFORM | Usage::COPY_DST,
+            ),
+            unfinished: [unfinished(), unfinished()],
+            dispatch: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dispatch"),
+                contents: bytemuck::cast_slice(&[0u32, 1, 1]),
+                usage: Usage::INDIRECT | Usage::COPY_DST,
+            }),
             readback: buffer("readback", sample_size.max(colored_size), read),
             unfinished_readback: buffer("unfinished readback", 4, read),
             points: buffer("points", capacity * 8, Usage::STORAGE | Usage::COPY_DST),
