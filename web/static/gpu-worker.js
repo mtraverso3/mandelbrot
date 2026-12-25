@@ -1,5 +1,8 @@
 import init, { GpuViewer } from './mandelbrot_web.js';
 
+// Renders in quick succession share buffers, which are too large to hold on to for longer
+const RELEASE_AFTER_MS = 2000;
+
 let viewer = null;
 
 const ready = (async () => {
@@ -13,13 +16,16 @@ const ready = (async () => {
 })();
 
 let latest = null;
+let releaseTimer = null;
 
 // Renders a job's passes in order; a newer job cancels whatever is still running
 self.onmessage = async ({ data: job }) => {
     latest = job;
+    clearTimeout(releaseTimer);
     await ready;
     if (job.kind === 'cancel') {
         viewer.cancel();
+        releaseTimer = setTimeout(() => viewer.release(), RELEASE_AFTER_MS);
         return;
     }
     const { generation, view, iterations, normal, palette, bands } = job;
@@ -67,5 +73,7 @@ self.onmessage = async ({ data: job }) => {
         }
     } catch (error) {
         self.postMessage({ kind: 'failed', generation, tooLarge: error.name === 'TooLarge', reason: error.message ?? String(error) });
+    } finally {
+        if (latest === job) releaseTimer = setTimeout(() => viewer.release(), RELEASE_AFTER_MS);
     }
 };

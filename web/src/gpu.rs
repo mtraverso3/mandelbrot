@@ -60,6 +60,11 @@ impl GpuViewer {
         self.inner.gpu.adapter_name().to_string()
     }
 
+    /// Frees the GPU memory kept for the next render.
+    pub fn release(&self) {
+        self.inner.gpu.release();
+    }
+
     pub fn cancel(&self) {
         let generation = &self.inner.generation;
         generation.set(generation.get().wrapping_add(1));
