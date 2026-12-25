@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798197832540,
+  "lastUpdate": 1798198458330,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -6040,6 +6040,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.65",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 95.86 ms, max 98.04 ms, 11 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "914b073146d95c5a038cb19b03144b05109d3cf5",
+          "message": "Stop reference orbits after one period\n\nAn orbit is followed only until it comes back so close to 0 that a point of\nthe view gets there exactly, as the center of a minibrot does after each of\nits periods. Pixels then rebase onto its start without losing precision, so\nthe rest of the orbit up to the limit adds nothing. Deeper views that leave\nthat point behind follow the orbit further from where it stopped.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T03:31:34-08:00",
+          "tree_id": "a2788ccaffc0e265c55bc395144b7c5e61fe678b",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/914b073146d95c5a038cb19b03144b05109d3cf5"
+        },
+        "date": 1798198457690,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 43.06,
+            "range": "± 1.89",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 41.59 ms, max 49.76 ms, 24 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 38.59,
+            "range": "± 0.73",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 38.34 ms, max 41.32 ms, 26 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 547.73,
+            "range": "± 2.89",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 544.00 ms, max 552.59 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 606.93,
+            "range": "± 33.56",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 603.95 ms, max 690.66 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 509.32,
+            "range": "± 1.43",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 506.56 ms, max 510.49 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 354.83,
+            "range": "± 2.4",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 350.51 ms, max 357.90 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 98.33,
+            "range": "± 0.28",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 97.95 ms, max 98.85 ms, 11 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 533.04,
+            "range": "± 0.47",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 532.32 ms, max 533.47 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 447.39,
+            "range": "± 0.78",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 446.99 ms, max 448.80 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 100.62,
+            "range": "± 0.64",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 99.64 ms, max 102.15 ms, 10 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 49.17,
+            "range": "± 0.56",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 48.78 ms, max 50.99 ms, 21 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 76.67,
+            "range": "± 0.86",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 75.37 ms, max 78.02 ms, 14 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 9.03,
+            "range": "± 0.24",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 8.70 ms, max 9.76 ms, 50 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 88.18,
+            "range": "± 0.38",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 87.70 ms, max 89.07 ms, 12 samples; Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
