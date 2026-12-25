@@ -143,7 +143,7 @@ fn deep_seahorse() -> Viewport {
         center_y: "0.03033300303590165779311010118330780526875599532123"
             .parse()
             .unwrap(),
-        zoom: 4.7374e16,
+        zoom: 4.7374e16.into(),
     }
 }
 
@@ -195,7 +195,7 @@ fn scenarios() -> Vec<Scenario> {
             view: Viewport {
                 center_x: "0".parse().unwrap(),
                 center_y: "1".parse().unwrap(),
-                zoom: 1e100,
+                zoom: 1e100.into(),
             },
             opts: RenderOptions {
                 width: BENCH_SIZE.0,
@@ -269,7 +269,7 @@ fn gpu_scenarios() -> Vec<Scenario> {
             Viewport {
                 center_x: "0".parse().unwrap(),
                 center_y: "1".parse().unwrap(),
-                zoom: 1e100,
+                zoom: 1e100.into(),
             },
             RenderOptions {
                 width: BENCH_SIZE.0,

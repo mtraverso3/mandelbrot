@@ -1,66 +1,71 @@
-import { difference, maxZoom, pan, presetView, zoomAt as zoomView } from './mandelbrot_web.js';
+import {
+    difference, pan, presetView, zoomAt as zoomView, zoomFromLog2, zoomLog2, zoomRatio,
+} from './mandelbrot_web.js';
 
 // Where things lie in a view `{ x, y, zoom }`, drawn at `size`, a canvas or `{ width, height }`.
-// Centers are exact decimal strings, so arithmetic on them happens in wasm.
+// All three are exact decimal strings, as they go past what numbers hold, so arithmetic on them
+// happens in wasm. Distances are fractions of the view's width, in both directions.
 
-const BASE_VIEW_WIDTH = 3;
+const toView = ([x, y, zoom]) => ({ x, y, zoom });
 
-export function pixelSize(view, size) {
-    return BASE_VIEW_WIDTH / view.zoom / size.width;
+export function offsetFromCenter(size, px, py) {
+    return { dx: (px - size.width / 2) / size.width, dy: (py - size.height / 2) / size.width };
 }
 
-export function offsetFromCenter(view, size, px, py) {
-    const pixel = pixelSize(view, size);
-    return { dx: (px - size.width / 2) * pixel, dy: (py - size.height / 2) * pixel };
-}
+export const panned = (view, dx, dy) => toView(pan(view.x, view.y, view.zoom, dx, dy));
 
 export function zoomAt(view, size, px, py, factor) {
-    const { dx, dy } = offsetFromCenter(view, size, px, py);
-    const [x, y, zoom] = zoomView(view.x, view.y, view.zoom, dx, dy, factor);
-    return { x, y, zoom: Number(zoom) };
+    const { dx, dy } = offsetFromCenter(size, px, py);
+    return toView(zoomView(view.x, view.y, view.zoom, dx, dy, factor));
 }
 
+// `view` zoomed in by `factor` around its center
+export const magnified = (view, factor) => toView(zoomView(view.x, view.y, view.zoom, 0, 0, factor));
+
 export function zoomToRect(view, size, px, py, factor) {
-    const { dx, dy } = offsetFromCenter(view, size, px, py);
-    const [x, y] = pan(view.x, view.y, view.zoom, dx, dy);
-    return { x, y, zoom: Math.min(view.zoom * factor, maxZoom()) };
+    const { dx, dy } = offsetFromCenter(size, px, py);
+    return magnified(panned(view, dx, dy), factor);
 }
 
 // Where `view` lies in `source`, a finished render `{ canvas, view }`, in its pixels
 export function rectIn(source, view, size) {
     const image = source.canvas;
-    const oldSize = BASE_VIEW_WIDTH / source.view.zoom / image.width;
-    const ratio = pixelSize(view, size) / oldSize;
-    const topLeft = offsetFromCenter(view, size, 0, 0);
+    const { x, y, zoom } = source.view;
+    const width = zoomRatio(zoom, view.zoom) * image.width;
+    const height = (width / size.width) * size.height;
     return {
-        x: (difference(view.x, source.view.x) + topLeft.dx) / oldSize + image.width / 2,
-        y: (difference(view.y, source.view.y) + topLeft.dy) / oldSize + image.height / 2,
-        width: size.width * ratio,
-        height: size.height * ratio,
+        x: difference(view.x, x, zoom) * image.width + (image.width - width) / 2,
+        y: difference(view.y, y, zoom) * image.width + (image.height - height) / 2,
+        width,
+        height,
     };
 }
 
 // How many times deeper `view` is than zoom 1, as a power of 2
-export const depthOf = (view) => Math.log2(view.zoom);
+export const depthOf = (view) => zoomLog2(view.zoom);
 
 // `view` zoomed out around its center by 2 to the power of `doublings`
-export const zoomedOut = (view, doublings) => ({ ...view, zoom: view.zoom / 2 ** doublings });
+export const zoomedOut = (view, doublings) => ({ ...view, zoom: zoomFromLog2(depthOf(view) - doublings) });
 
 // Whether zooming in from `view` leads to `target`: it is deeper, with its center on screen
 export function leadsTo(view, target, size) {
-    const pixel = pixelSize(view, size);
-    return target.zoom > view.zoom
-        && Math.abs(difference(target.x, view.x)) < (pixel * size.width) / 2
-        && Math.abs(difference(target.y, view.y)) < (pixel * size.height) / 2;
+    return zoomRatio(target.zoom, view.zoom) > 1
+        && Math.abs(difference(target.x, view.x, view.zoom)) < 1 / 2
+        && Math.abs(difference(target.y, view.y, view.zoom)) < size.height / size.width / 2;
 }
 
 export function presetFor(name) {
     const view = presetView(name);
-    return view && { x: view[0], y: view[1], zoom: Number(view[2]) };
+    return view && toView(view);
 }
 
 export function formatZoom(zoom) {
-    return zoom >= 1e4 ? zoom.toExponential(3) : zoom.toPrecision(4);
+    const number = Number(zoom);
+    if (Number.isFinite(number)) return number >= 1e4 ? number.toExponential(3) : number.toPrecision(4);
+    const [mantissa, exponent] = zoom.split('e');
+    // Rounding may carry over into the exponent
+    const [digits, carry] = Number(mantissa).toExponential(3).split('e');
+    return `${digits}e+${Number(exponent) + Number(carry)}`;
 }
 
 export function shorten(coordinate, digits) {

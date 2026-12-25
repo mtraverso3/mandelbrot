@@ -5,8 +5,8 @@
 //! first contains 0, and Newton's method then leads from the disc's center to the nucleus.
 
 use crate::perturbation::fixed_to_f64;
-use crate::render::{BASE_VIEW_WIDTH, ESCAPE_RADIUS_SQR, MAX_AUTO_ITERATIONS, MAX_ZOOM};
-use crate::{ReferenceOrbit, Viewport};
+use crate::render::{ESCAPE_RADIUS_SQR, MAX_AUTO_ITERATIONS, MAX_ZOOM};
+use crate::{ReferenceOrbit, Scaled, Viewport, Zoom};
 use num_bigint::BigInt;
 use rayon::prelude::*;
 use std::cmp::Ordering;
@@ -21,7 +21,7 @@ const LARGEST: f64 = 1.0 / 8.0;
 const NEAR: f64 = 0.15;
 /// Where nothing is in view, the search widens by this factor.
 const WIDEN: f64 = 4.0;
-const WIDEST_ZOOM: f64 = 1.0 / 16.0;
+const WIDEST_ZOOM: Zoom = Zoom::from_f64(1.0 / 16.0);
 /// Minibrots take many times their period to show, which limits those worth finding.
 const MAX_PERIOD: usize = MAX_AUTO_ITERATIONS / 16;
 const MAX_NEWTON_STEPS: usize = 40;
@@ -246,7 +246,7 @@ fn size_of(reference: &[(f64, f64)], nucleus: Complex, period: usize) -> Option<
 fn nucleus_in_view(view: &Viewport, aspect: f64, max_period: usize) -> Option<Nucleus> {
     let orbit = ReferenceOrbit::compute(view, max_period, aspect);
     let reference = orbit.points_within(max_period);
-    let width = BASE_VIEW_WIDTH / view.zoom;
+    let width = view.width().to_f64();
     let height = width * aspect;
 
     let cells: Vec<(Complex, f64)> = (0..LEVELS)
@@ -304,8 +304,8 @@ fn nucleus_in_view(view: &Viewport, aspect: f64, max_period: usize) -> Option<Nu
         })
 }
 
-fn framed_zoom(size: f64, aspect: f64) -> f64 {
-    FRAMING * aspect.min(1.0) / size
+fn framed_zoom(size: f64, aspect: f64) -> Zoom {
+    Zoom::at_least_min(Scaled::from(FRAMING * aspect.min(1.0)) / size.into())
 }
 
 /// Finds the center of a minibrot exactly enough to show it, from a nucleus in `view`.
@@ -313,8 +313,8 @@ fn resolve(view: &Viewport, aspect: f64, nucleus: &Nucleus) -> Minibrot {
     let size = nucleus.size.norm();
     let bits = (-size.log2()).ceil().max(0.0) as u32 + EXTRA_BITS;
     let digits = (bits as f64 * std::f64::consts::LOG10_2).ceil() as u32;
-    let mut x = view.center_x.offset(nucleus.offset.0, digits);
-    let mut y = view.center_y.offset(nucleus.offset.1, digits);
+    let mut x = view.center_x.offset(nucleus.offset.0.into(), digits);
+    let mut y = view.center_y.offset(nucleus.offset.1.into(), digits);
     let frac_bits = bits + EXTRA_BITS;
     let shift = frac_bits as usize;
     for _ in 0..MAX_NEWTON_STEPS {
@@ -333,19 +333,19 @@ fn resolve(view: &Viewport, aspect: f64, nucleus: &Nucleus) -> Minibrot {
         if !step.is_finite() {
             break;
         }
-        x = x.offset(-step.0, digits);
-        y = y.offset(-step.1, digits);
+        x = x.offset((-step.0).into(), digits);
+        y = y.offset((-step.1).into(), digits);
         if step.norm() < size * 1e-12 {
             break;
         }
     }
     // The whole set is centered at -0.75, not at its nucleus
-    let Complex(dx, dy) = nucleus.size.scale(-0.75);
     let view = Viewport {
         center_x: x,
         center_y: y,
         zoom: framed_zoom(size, aspect),
     };
+    let Complex(dx, dy) = nucleus.size.scale(-0.75 / view.width().to_f64());
     Minibrot {
         period: nucleus.period,
         view: view.pan(dx, dy),
@@ -364,7 +364,7 @@ pub fn find_minibrot(view: &Viewport, aspect: f64, max_iterations: usize) -> Opt
         if searched.zoom <= WIDEST_ZOOM {
             return None;
         }
-        searched.zoom = (searched.zoom / WIDEN).max(WIDEST_ZOOM);
+        searched.zoom = (searched.zoom * (1.0 / WIDEN)).max(WIDEST_ZOOM);
     }
 }
 
@@ -416,7 +416,7 @@ mod tests {
         let count = (0..64 * 48).filter(|i| inside(i % 64, i / 64)).count();
         let share = count as f64 / (64.0 * 48.0);
         eprintln!(
-            "{name}: period {}, zoom {:.2e}, {share:.3} inside",
+            "{name}: period {}, zoom {}, {share:.3} inside",
             found.period, found.view.zoom
         );
         assert!((0.10..0.25).contains(&share), "{name}: {share} is inside");
@@ -441,13 +441,12 @@ mod tests {
         for depth in 0..4 {
             let limit = auto_iterations(&view, 64, 48);
             let Some(found) = find_minibrot(&view, 0.75, limit) else {
-                panic!("nothing at depth {depth}, zoom {:e}", view.zoom);
+                panic!("nothing at depth {depth}, zoom {}", view.zoom);
             };
             assert!(found.view.zoom > view.zoom);
             assert_shows_the_set(&format!("depth {depth}"), &found);
             // Beside the minibrot, so that the next is not on its antenna
-            let width = BASE_VIEW_WIDTH / found.view.zoom;
-            view = found.view.zoom_at(0.3 * width, 0.3 * width, 20.0);
+            view = found.view.zoom_at(0.3, 0.3, 20.0);
         }
     }
 

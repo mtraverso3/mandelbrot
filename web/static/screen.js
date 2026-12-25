@@ -1,4 +1,4 @@
-import { rectIn } from './view.js';
+import { depthOf, rectIn } from './view.js';
 
 /**
  * Draws on the visible `canvas`, and keeps finished frames to stretch over new views until
@@ -52,7 +52,7 @@ export function createScreen(canvas) {
         clear();
         const { bands } = frames.at(-1);
         const matches = (frame) => frame.bands?.[0] === bands?.[0] && frame.bands?.[1] === bands?.[1];
-        const sharpness = (frame) => frame.canvas.width * frame.view.zoom;
+        const sharpness = (frame) => Math.log2(frame.canvas.width) + depthOf(frame.view);
         const order = (a, b) => matches(a) - matches(b) || sharpness(a) - sharpness(b);
         for (const frame of [...frames].sort(order)) drawFrom(frame, to);
     }

@@ -6,6 +6,61 @@ import { describe, finished, pixels, startViewer } from './harness.js';
 const DEEP = '#x=-1.24949889563508492587065068503213228909045011806661'
     + '&y=0.03033300303590165779311010118330780526875599532123&z=4.7e16&it=24000';
 
+suite('views', { timeout: 60_000 }, () => {
+    let viewer;
+    before(async () => {
+        viewer = await startViewer({ gpu: false });
+    });
+    after(() => viewer.close());
+
+    test('reads the zoom of links as numbers do', async () => {
+        for (const [link, zoom] of [
+            ['26335070', '26335070'],
+            ['4.7e%2B16', '47000000000000000'],
+            ['1.2345678901234567e%2B30', '1.2345678901234567e30'],
+            ['0.05', '0.05'],
+            ['1e250', '1e250'],
+            // The preset's
+            ['1e251', '74370000'],
+            ['Infinity', '74370000'],
+            ['0', '74370000'],
+            ['', '74370000'],
+        ]) {
+            const page = await viewer.open(`#x=0&y=1&z=${link}&it=500&p=spirals`);
+            assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'), zoom, link);
+            await page.close();
+        }
+    });
+
+    test('measures views past what numbers hold', async () => {
+        const page = await viewer.open();
+        const measured = await page.evaluate(async () => {
+            const { depthOf, formatZoom, leadsTo, panned, rectIn } = await import(new URL('view.js', document.querySelector('script[src]').src));
+            const size = { width: 200, height: 100 };
+            const at = (zoom) => ({ x: '-0.75', y: '0.1', zoom });
+            const view = at('1e1000');
+            const moved = panned(view, 0.25, -0.125);
+            return {
+                moved,
+                rect: rectIn({ canvas: size, view }, { ...moved, zoom: '2e1000' }, size),
+                depth: depthOf(view),
+                leads: [leadsTo(at('1e999'), moved, size), leadsTo(moved, view, size), leadsTo(view, at('1e1001'), size)],
+                formatted: ['1', '26335070', '1e1000', '9.99996e999'].map(formatZoom),
+            };
+        });
+        assert.equal(measured.moved.x, `-0.74${'9'.repeat(998)}25`);
+        assert.equal(measured.moved.zoom, '1e1000');
+        const { x, y, width, height } = measured.rect;
+        for (const [value, expected] of [[x, 100], [y, 0], [width, 100], [height, 50]]) {
+            assert.ok(Math.abs(value - expected) < 1e-6, `${value} instead of ${expected}`);
+        }
+        assert.ok(Math.abs(measured.depth - 1000 * Math.log2(10)) < 1e-6);
+        assert.deepEqual(measured.leads, [true, false, true]);
+        assert.deepEqual(measured.formatted, ['1.000', '2.634e+7', '1.000e+1000', '1.000e+1000']);
+        await page.close();
+    });
+});
+
 for (const gpu of [false, true]) {
     const device = gpu ? 'GPU' : 'CPU';
     suite(device, { timeout: 240_000 }, () => {
@@ -383,6 +438,18 @@ for (const gpu of [false, true]) {
             assert.equal(zoom(), start);
         });
 
+        test('arrives at the deepest zoom', async () => {
+            const page = await viewer.open('#x=0&y=1&z=4e249&it=1500');
+            await page.keyboard.press(' ');
+            await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'true');
+            await page.waitForFunction(() => document.querySelector('#autozoom').ariaPressed === 'false');
+            await finished(page);
+            await page.waitForTimeout(600);
+            assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('z'), '1e250');
+            assert.ok(await page.evaluate(() => !document.querySelector('#zoom-limit').hidden));
+            await assertDraws(page);
+        });
+
         test('renders only the uncovered parts when panning', async () => {
             for (const antialias of ['1', '2']) {
                 const page = await viewer.open('#p=seahorse-spiral', { antialias });
@@ -457,7 +524,7 @@ for (const gpu of [false, true]) {
                 });
                 await next();
                 const render = (pass) => {
-                    const view = { x: '-0.75', y: '0', zoom: 1 };
+                    const view = { x: '-0.75', y: '0', zoom: '1' };
                     const passes = [{ pass, width: 240, height: 160 }];
                     const colors = { ...DEFAULT_COLORS, shading: 'flat' };
                     worker.postMessage({ generation: 1, view, iterations: 1000, colors, bands: null, passes });

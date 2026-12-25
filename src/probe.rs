@@ -349,15 +349,15 @@ mod tests {
             center_y: "0.03033300303590165779311010118330780526875599532123"
                 .parse()
                 .unwrap(),
-            zoom: 4.7374e16,
+            zoom: 4.7374e16.into(),
         };
         let dendrite = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e12,
+            zoom: 1e12.into(),
         };
         for view in [deep, dendrite] {
-            let offsets = grid(0.0, 0.0, 3.0 / view.zoom);
+            let offsets = grid(0.0, 0.0, view.width().to_f64());
             let orbit = |limit| Arc::new(ReferenceOrbit::compute(&view, limit, 1.0));
             let mut raised = Points::perturbed(orbit(100), offsets.iter().copied());
             raised.follow(100);

@@ -1,6 +1,6 @@
 use crate::bla;
-use crate::render::{BASE_VIEW_WIDTH, CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
-use crate::{Coordinate, Viewport};
+use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
+use crate::{Coordinate, Viewport, Zoom};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use std::sync::Arc;
@@ -64,14 +64,14 @@ pub struct ReferenceOrbit {
 }
 
 fn max_offset(view: &Viewport, aspect: f64) -> f64 {
-    BASE_VIEW_WIDTH / view.zoom * (1.0 + aspect) / 2.0
+    view.width().to_f64() * (1.0 + aspect) / 2.0
 }
 
-fn zoom_bits(zoom: f64) -> u32 {
+fn zoom_bits(zoom: Zoom) -> u32 {
     zoom.log2().ceil().max(0.0) as u32
 }
 
-pub(crate) fn precision_bits(zoom: f64) -> u32 {
+pub(crate) fn precision_bits(zoom: Zoom) -> u32 {
     zoom_bits(zoom) + GUARD_BITS
 }
 
@@ -176,7 +176,7 @@ impl ReferenceOrbit {
         }
         let (dx, dy) = self.offset_of(view);
         let shift = dx.hypot(dy);
-        if shift > MAX_SHIFT * BASE_VIEW_WIDTH / view.zoom {
+        if shift > MAX_SHIFT * view.width().to_f64() {
             return None;
         }
         let mut orbit = self.clone();
@@ -193,8 +193,8 @@ impl ReferenceOrbit {
     /// The center of `view`, relative to the reference point.
     pub(crate) fn offset_of(&self, view: &Viewport) -> (f64, f64) {
         (
-            view.center_x.difference(&self.center_x),
-            view.center_y.difference(&self.center_y),
+            view.center_x.difference(&self.center_x).to_f64(),
+            view.center_y.difference(&self.center_y).to_f64(),
         )
     }
 
@@ -441,9 +441,9 @@ mod tests {
 
     fn exact_escape(view: &Viewport, dx: f64, dy: f64, max_iterations: usize) -> Option<usize> {
         let frac_bits = precision_bits(view.zoom) + 64;
-        let scale = (view.zoom.log10() as u32) + 40;
-        let cr = view.center_x.offset(dx, scale).to_fixed(frac_bits);
-        let ci = view.center_y.offset(dy, scale).to_fixed(frac_bits);
+        let scale = (view.zoom.scaled().log10() as u32) + 40;
+        let cr = view.center_x.offset(dx.into(), scale).to_fixed(frac_bits);
+        let ci = view.center_y.offset(dy.into(), scale).to_fixed(frac_bits);
         let shift = frac_bits as usize;
         let (mut zr, mut zi) = (BigInt::ZERO, BigInt::ZERO);
         for n in 0..max_iterations {
@@ -465,7 +465,7 @@ mod tests {
         max_skip_mismatches: usize,
     ) {
         let orbit = ReferenceOrbit::compute(view, max_iterations, 1.0);
-        let pixel = 3.0 / view.zoom / size as f64;
+        let pixel = view.width().to_f64() / size as f64;
         let mut distinct = std::collections::HashSet::new();
         let mut skip_mismatches = 0;
         for y in 0..size {
@@ -499,7 +499,7 @@ mod tests {
             }
         }
         eprintln!(
-            "zoom {:e}: {skip_mismatches}/{} skipped mismatches",
+            "zoom {}: {skip_mismatches}/{} skipped mismatches",
             view.zoom,
             size * size
         );
@@ -515,7 +515,7 @@ mod tests {
         let view = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e30,
+            zoom: 1e30.into(),
         };
         assert_matches_exact(&view, 24, 3000, 0);
     }
@@ -525,7 +525,7 @@ mod tests {
         let view = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e100,
+            zoom: 1e100.into(),
         };
         assert_matches_exact(&view, 16, 3000, 0);
     }
@@ -536,7 +536,7 @@ mod tests {
         let view = Viewport {
             center_x: "0.2501".parse().unwrap(),
             center_y: "0".parse().unwrap(),
-            zoom: 1e3,
+            zoom: 1e3.into(),
         };
         assert!(ReferenceOrbit::compute(&view, 2000, 1.0).len() < 2000);
         assert_matches_exact(&view, 24, 2000, 0);
@@ -555,7 +555,7 @@ mod tests {
                 .parse()
                 .unwrap(),
             center_y: "0".parse().unwrap(),
-            zoom: 1e12,
+            zoom: 1e12.into(),
         };
         let orbit = ReferenceOrbit::compute(&view, 20000, 1.0);
         let outcome =
@@ -593,14 +593,13 @@ mod tests {
             center_y: "0.03033300303590165779311010118330780526875599532123"
                 .parse()
                 .unwrap(),
-            zoom,
+            zoom: zoom.into(),
         }
     }
 
     #[test]
     fn serves_nearby_views_with_the_same_points() {
         let view = seahorse(1e16);
-        let width = BASE_VIEW_WIDTH / view.zoom;
         let orbit = Arc::new(ReferenceOrbit::compute(&view, 500, 1.0));
         let serving = |view: &Viewport, aspect| orbit.serving(view, 500, aspect);
 
@@ -611,11 +610,11 @@ mod tests {
             &orbit
         ));
 
-        let moved = serving(&view.pan(width / 3.0, -width / 5.0), 1.0).unwrap();
+        let moved = serving(&view.pan(1.0 / 3.0, -1.0 / 5.0), 1.0).unwrap();
         assert_eq!(moved.points, orbit.points);
         assert_eq!(moved.last, orbit.last);
         assert!(moved.reach > orbit.reach);
-        let further = view.pan(-width / 3.0, width / 3.0);
+        let further = view.pan(-1.0 / 3.0, 1.0 / 3.0);
         assert!(Arc::ptr_eq(
             &moved.serving(&further, 500, 1.0).unwrap(),
             &moved
@@ -626,9 +625,9 @@ mod tests {
         assert_eq!(deeper.points, orbit.points);
         assert!(deeper.reach < orbit.reach);
 
-        assert!(serving(&view.pan(0.6 * width, 0.0), 1.0).is_none());
+        assert!(serving(&view.pan(0.6, 0.0), 1.0).is_none());
         assert!(serving(&seahorse(1e40), 1.0).is_none());
-        assert!(serving(&view.zoom_at(width / 2.0, 0.0, 100.0), 1.0).is_none());
+        assert!(serving(&view.zoom_at(0.5, 0.0, 100.0), 1.0).is_none());
     }
 
     #[test]
@@ -636,18 +635,17 @@ mod tests {
         let view = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e30,
+            zoom: 1e30.into(),
         };
-        let width = BASE_VIEW_WIDTH / view.zoom;
         let orbit = Arc::new(ReferenceOrbit::compute(&view, 3000, 1.0));
         for moved in [
-            view.pan(width / 3.0, width / 5.0),
-            view.pan(-0.45 * width, 0.1 * width),
-            view.zoom_at(width / 5.0, 0.0, 2.5),
+            view.pan(1.0 / 3.0, 1.0 / 5.0),
+            view.pan(-0.45, 0.1),
+            view.zoom_at(0.2, 0.0, 2.5),
         ] {
             let orbit = orbit.serving(&moved, 3000, 1.0).unwrap();
             let (dx, dy) = orbit.offset_of(&moved);
-            let pixel = BASE_VIEW_WIDTH / moved.zoom / 16.0;
+            let pixel = moved.width().to_f64() / 16.0;
             for i in 0..256 {
                 let x = (i % 16) as f64 * pixel - 8.0 * pixel;
                 let y = (i / 16) as f64 * pixel - 8.0 * pixel;

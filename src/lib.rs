@@ -10,6 +10,8 @@ mod probe;
 mod recolor;
 mod render;
 mod resample;
+mod scaled;
+mod zoom;
 
 pub use color::{
     Light, MAX_STOPS, Outline, Palette, ParsePaletteError, ShaderColors, Stop, parse_color,
@@ -28,6 +30,8 @@ pub use render::{
     Viewport, auto_iterations, render, render_rows,
 };
 pub use resample::resize_lanczos3;
+pub use scaled::Scaled;
+pub use zoom::Zoom;
 
 pub fn downsample(img: &image::RgbImage) -> image::RgbImage {
     resize_lanczos3(img, img.width() / 2, img.height() / 2)
@@ -53,6 +57,6 @@ pub fn preset(name: &str) -> Option<Viewport> {
         .map(|(_, x, y, zoom)| Viewport {
             center_x: x.parse().expect("valid preset"),
             center_y: y.parse().expect("valid preset"),
-            zoom: *zoom,
+            zoom: Zoom::from(*zoom),
         })
 }

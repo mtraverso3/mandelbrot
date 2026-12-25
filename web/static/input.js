@@ -1,5 +1,4 @@
-import { pan, zoomAt as zoomView } from './mandelbrot_web.js';
-import { offsetFromCenter, pixelSize, zoomAt, zoomToRect } from './view.js';
+import { panned, zoomAt, zoomToRect } from './view.js';
 
 export const CLICK_ZOOM = 2;
 const DRAG_THRESHOLD = 5;
@@ -176,15 +175,11 @@ function setupGestures(canvas, host) {
         let view = gesture.view;
         if (ids.length === 2) {
             const spread = (points) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-            const { dx, dy } = offsetFromCenter(view, canvas, start.x, start.y);
-            const [x, y, zoom] = zoomView(view.x, view.y, view.zoom, dx, dy, spread(to) / Math.max(spread(from), 1));
-            view = { x, y, zoom: Number(zoom) };
+            view = zoomAt(view, canvas, start.x, start.y, spread(to) / Math.max(spread(from), 1));
         }
-        const size = pixelSize(view, canvas);
         // In whole pixels, for the renderer to keep those that stay in view
         const [px, py] = [start.x - now.x, start.y - now.y].map(Math.round);
-        const [x, y] = pan(view.x, view.y, view.zoom, px * size, py * size);
-        host.move({ x, y, zoom: view.zoom });
+        host.move(panned(view, px / canvas.width, py / canvas.width));
     });
 
     const lift = (event) => {
@@ -215,11 +210,8 @@ function setupKeyboard(canvas, host) {
         const go = (view) => (event.repeat ? host.move(view, { glide: true }) : host.navigate(view));
         if (pans[event.key]) {
             const [sx, sy] = pans[event.key];
-            const view = host.view();
-            const size = pixelSize(view, canvas);
             const [px, py] = [sx * width, sy * height].map((side) => Math.round(side * panFraction));
-            const [x, y] = pan(view.x, view.y, view.zoom, px * size, py * size);
-            go({ x, y, zoom: view.zoom });
+            go(panned(host.view(), px / width, py / width));
         } else if (event.key === '+' || event.key === '=') {
             go(zoomAt(host.view(), canvas, width / 2, height / 2, zoom));
         } else if (event.key === '-' || event.key === '_') {

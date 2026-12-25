@@ -1,19 +1,22 @@
-import { difference, maxZoom, pan } from './mandelbrot_web.js';
+import { difference, maxZoom, zoomFromLog2 } from './mandelbrot_web.js';
+import { depthOf, offsetFromCenter, panned } from './view.js';
 
-// Zooms in continuously by stretching keyframes, each rendered AHEAD times deeper than the
-// last while the one before it is on screen. The view heads for a target that eases into the
-// center, and the target follows the most detailed part of each new keyframe.
+// Zooms in continuously by stretching keyframes, each rendered AHEAD deeper than the last while
+// the one before it is on screen. The view heads for a target that eases into the center, and the
+// target follows the most detailed part of each new keyframe.
 //
 // The path is a list of segments, each heading for its own target from some zoom on. A new
 // target starts a segment at the deepest keyframe, where the path already passes through its
 // center, so every keyframe keeps covering the path deeper than it as long as the view moves
 // slower than the keyframe's edges grow. Each segment blends in from the one it replaces with
 // a smoothstep, so neither the position nor the direction of motion jumps.
+//
+// Depths are in doublings of the zoom, and distances in widths of the view they are measured in.
 
-const AHEAD = 2;
+const AHEAD = 1;
 // Zooming this much further than a keyframe stalls until the next one is ready. A little past
 // AHEAD, so the zoom can always reach the depth where the next keyframe starts to cover it.
-const MAX_STRETCH = AHEAD * 1.05;
+const MAX_STRETCH = AHEAD + 0.07;
 // In keyframe pixels, so rounding never makes a keyframe miss the view it was rendered for
 const COVER_TOLERANCE = 1;
 // Keyframes that take longer than a doubling of the zoom come out smaller, down to this
@@ -22,15 +25,15 @@ const MIN_KEYFRAME_SCALE = 0.35;
 // Iteration needs change slowly with depth, and choosing them can cost more than a keyframe
 const CHOOSE_ITERATIONS_EVERY = 3;
 // Keyframes closer than this would barely move the zoom along
-const MIN_KEYFRAME_STEP = 2 ** (1 / 8);
+const MIN_KEYFRAME_STEP = 1 / 8;
 const CROSSFADE_MS = 250;
 // The target's offset from the center shrinks as zoom^-(centering - 1). Keyframes only cover
 // the path while the view moves by less than their edges grow, so targets far off center are
 // centered more slowly, down to not at all, like zooming in at the cursor.
 const CENTERING = 2;
 const COVER_MARGIN = 0.9;
-// A new path takes over from the old one gradually over this much zoom
-const BLEND = 4;
+// A new path takes over from the old one gradually over this depth
+const BLEND = 2;
 // Seconds for the zoom rate to settle, so it eases in and out of speed changes and stalls
 const EASE_SECONDS = 0.5;
 // In doublings per second, so easing towards the end of the zoom arrives there
@@ -43,14 +46,13 @@ const SEARCH_RADIUS = 0.15;
 const WHITE = 250;
 const WHITE_NEIGHBORHOOD = 4;
 const WHITE_PENALTY = 4;
-// After a click, the zoom keeps its target for this many times deeper
-const MANUAL_ZOOM = 16;
+// After a click, the zoom keeps its target for this much deeper
+const MANUAL_DEPTH = 4;
 const UI_INTERVAL_MS = 250;
 
 /**
- * `host` connects the zoom to the page: `view()`, `show(view, withControls)`, `size()`,
- * `pixelSize(view)` on the canvas,
- * `finished()`, `renderKeyframe(view, width, height, chooseIterations)`, `rectIn(source, view)`, `clear()`,
+ * `host` connects the zoom to the page: `view()`, `show(view, withControls)`, `size()`, `finished()`,
+ * `renderKeyframe(view, width, height, chooseIterations)`, `rectIn(source, view)`, `clear()`,
  * `drawFrom(source, view, alpha)`, `keyframeScale()` at most, `lastRenderSeconds()` of the
  * last full render at the canvas size, `speed()`, `onChange(active)` and
  * `onEnd(destination)`, called on reaching the deepest zoom, or the destination of a flight.
@@ -60,8 +62,8 @@ export function createAutoZoom(host) {
     let frameRequest = 0;
     let lastTime = 0;
     let lastUi = 0;
-    let zoom = 0;
-    // Finished keyframes, shallowest first
+    let depth = 0;
+    // Finished keyframes with their `depth`, shallowest first
     let keyframes = [];
     // Bumped whenever keyframes in flight stop matching the path
     let epoch = 0;
@@ -77,70 +79,79 @@ export function createAutoZoom(host) {
     let destination = null;
     let flightSpeed = 0;
 
-    const end = () => destination?.zoom ?? maxZoom();
+    // The zoom and depth of the destination, or of the deepest view there is
+    let end = null;
+
     const speed = () => Math.max(host.speed(), flightSpeed);
 
-    function segmentAt(z) {
-        return path.findLast((segment) => segment.zoom <= z) ?? path[0];
+    function headFor(view) {
+        destination = view;
+        const zoom = view?.zoom ?? maxZoom();
+        end = { zoom, depth: depthOf({ zoom }) };
+        flightSpeed = view ? (end.depth - depth) / FLIGHT_SECONDS : 0;
     }
 
-    function centerOf(segment, z) {
-        const shrink = (segment.zoom / z) ** segment.centering;
-        const own = pan(segment.target.x, segment.target.y, z, segment.dx * shrink, segment.dy * shrink);
-        if (!segment.replaces || z >= segment.zoom * BLEND) return own;
-        const t = Math.max(Math.log(z / segment.zoom) / Math.log(BLEND), 0);
+    function segmentAt(at) {
+        return path.findLast((segment) => segment.depth <= at) ?? path[0];
+    }
+
+    // The view at depth `at` on the way along `segment`, which stops at the end
+    function viewOn(segment, at) {
+        if (at > end.depth) return viewOn(segment, end.depth);
+        const zoom = at === end.depth ? end.zoom : zoomFromLog2(at);
+        // Distances grow with the depth, but the target draws closer faster
+        const shrink = 2 ** ((segment.depth - at) * (segment.centering - 1));
+        const own = panned({ ...segment.target, zoom }, segment.dx * shrink, segment.dy * shrink);
+        if (!segment.replaces || at >= segment.depth + BLEND) return own;
+        const t = Math.max((at - segment.depth) / BLEND, 0);
         const weight = t * t * (3 - 2 * t);
-        const old = centerOf(segment.replaces, z);
-        return pan(old[0], old[1], z, weight * difference(own[0], old[0]), weight * difference(own[1], old[1]));
+        const old = viewOn(segment.replaces, at);
+        return panned(old, weight * difference(own.x, old.x, zoom), weight * difference(own.y, old.y, zoom));
     }
 
-    function viewAt(z) {
-        const [x, y] = centerOf(segmentAt(z), z);
-        return { x, y, zoom: z };
-    }
+    const viewAt = (at) => viewOn(segmentAt(at), at);
 
     // The fastest the view moves while `segment` blends in, as a fraction of how fast the
     // edges of keyframes grow, which bounds how fast it may move and stay covered
     function fastest(segment) {
         const { width, height } = host.size();
         const steps = 24;
+        // How much the edges grow in a step, in half widths and half heights
+        const growth = (BLEND * Math.LN2) / steps;
         let fastest = 0;
-        let [x, y] = centerOf(segment, segment.zoom);
+        let last = viewOn(segment, segment.depth);
         for (let i = 1; i <= steps; i++) {
-            const z = segment.zoom * BLEND ** (i / steps);
-            const [nextX, nextY] = centerOf(segment, z);
-            const size = host.pixelSize({ zoom: z }) * (Math.log(BLEND) / steps);
-            const vx = Math.abs(difference(nextX, x)) / size / (width / 2);
-            const vy = Math.abs(difference(nextY, y)) / size / (height / 2);
-            fastest = Math.max(fastest, vx, vy);
-            [x, y] = [nextX, nextY];
+            const next = viewOn(segment, segment.depth + (BLEND * i) / steps);
+            const vx = Math.abs(difference(next.x, last.x, next.zoom)) * 2;
+            const vy = Math.abs(difference(next.y, last.y, next.zoom)) * 2 * (width / height);
+            fastest = Math.max(fastest, vx / growth, vy / growth);
+            last = next;
         }
         return fastest;
     }
 
-    // Heads for `target` from zoom `from` on
+    // Heads for `target` from depth `from` on
     function aimFrom(from, target) {
         const view = path.length ? viewAt(from) : host.view();
         const replaces = path.length ? segmentAt(from) : null;
-        const dx = difference(view.x, target.x);
-        const dy = difference(view.y, target.y);
+        const dx = difference(view.x, target.x, view.zoom);
+        const dy = difference(view.y, target.y, view.zoom);
         const { width, height } = host.size();
-        const size = host.pixelSize(view);
-        const room = Math.min((width / 2) / Math.abs(dx / size), (height / 2) / Math.abs(dy / size));
-        const segment = { target, zoom: from, dx, dy, centering: Math.max(Math.min(CENTERING, COVER_MARGIN * room), 1), replaces };
+        const room = Math.min(1 / 2 / Math.abs(dx), height / width / 2 / Math.abs(dy));
+        const segment = { target, depth: from, dx, dy, centering: Math.max(Math.min(CENTERING, COVER_MARGIN * room), 1), replaces };
         // Blending into a sharp turn moves faster than either path, so it centers more gently
         // or, failing that, turns without blending
         while (segment.replaces && fastest(segment) > 1) {
             if (segment.centering > 1) segment.centering = Math.max(segment.centering - 0.25, 1);
             else segment.replaces = null;
         }
-        path = path.filter((segment) => segment.zoom < from && segment.zoom >= 0);
+        path = path.filter((segment) => segment.depth < from);
         path.push(segment);
         // Segments the zoom has passed for good, and finished blends, are no longer needed
-        const current = path.findLastIndex((segment) => segment.zoom <= zoom);
+        const current = path.findLastIndex((segment) => segment.depth <= depth);
         if (current > 0) path = path.slice(current);
         for (const segment of path) {
-            if (zoom >= segment.zoom * BLEND) segment.replaces = null;
+            if (depth >= segment.depth + BLEND) segment.replaces = null;
         }
     }
 
@@ -163,17 +174,17 @@ export function createAutoZoom(host) {
         return keyframes.findLast((frame) => covers(frame, view)) ?? null;
     }
 
-    function usable(z) {
-        const best = bestFor(viewAt(z));
-        return best && z / best.view.zoom <= MAX_STRETCH ? best : null;
+    function usable(at) {
+        const best = bestFor(viewAt(at));
+        return best && at - best.depth <= MAX_STRETCH ? best : null;
     }
 
-    // The deepest zoom up to `far` the keyframes draw
+    // The deepest the zoom can go up to `far` with what the keyframes draw
     function reach(far) {
         if (usable(far)) return far;
-        let near = zoom;
+        let near = depth;
         for (let i = 0; i < 12; i++) {
-            const middle = Math.sqrt(near * far);
+            const middle = (near + far) / 2;
             if (usable(middle)) near = middle;
             else far = middle;
         }
@@ -186,13 +197,13 @@ export function createAutoZoom(host) {
         const easing = 1 - Math.exp(-dt / EASE_SECONDS);
         rate += (speed() - rate) * easing;
         // Eases towards where the keyframes run out, instead of stopping dead there
-        const limit = reach(Math.min(zoom * 2 ** (2 * rate * EASE_SECONDS), end()));
-        const eased = Math.max(zoom * (limit / zoom) ** easing, Math.min(zoom * 2 ** (SLOWEST * dt), limit));
-        const next = Math.min(zoom * 2 ** (rate * dt), eased);
-        if (dt > 0) rate = Math.min(rate, Math.log2(next / zoom) / dt);
-        const best = usable(next) ?? usable(zoom) ?? shown;
-        zoom = next;
-        const view = viewAt(zoom);
+        const limit = reach(Math.min(depth + 2 * rate * EASE_SECONDS, end.depth));
+        const eased = Math.max(depth + (limit - depth) * easing, Math.min(depth + SLOWEST * dt, limit));
+        const next = Math.min(depth + rate * dt, eased);
+        if (dt > 0) rate = Math.min(rate, (next - depth) / dt);
+        const best = usable(next) ?? usable(depth) ?? shown;
+        depth = next;
+        const view = viewAt(depth);
 
         if (best !== shown) {
             fading = shown && { frame: shown, since: time };
@@ -207,7 +218,7 @@ export function createAutoZoom(host) {
         host.show(view, time - lastUi > UI_INTERVAL_MS);
         if (time - lastUi > UI_INTERVAL_MS) lastUi = time;
         schedule();
-        if (zoom >= end()) {
+        if (depth >= end.depth) {
             host.onEnd(destination);
             return;
         }
@@ -216,52 +227,53 @@ export function createAutoZoom(host) {
 
     // As deep as the deepest keyframe still covers the path, so the zoom never stalls between
     // them, and no further than the zoom may stretch it
-    function nextKeyframeZoom() {
+    function nextKeyframeDepth() {
         const deepest = keyframes.at(-1);
-        let far = Math.min(deepest ? deepest.view.zoom * AHEAD : zoom, end());
+        let far = Math.min(deepest ? deepest.depth + AHEAD : depth, end.depth);
         if (!deepest || covers(deepest, viewAt(far))) return far;
-        let near = deepest.view.zoom;
+        let near = deepest.depth;
         for (let i = 0; i < 8; i++) {
-            const middle = Math.sqrt(near * far);
+            const middle = (near + far) / 2;
             if (covers(deepest, viewAt(middle))) near = middle;
             else far = middle;
         }
-        return Math.max(near, deepest.view.zoom * MIN_KEYFRAME_STEP, Math.min(zoom, far));
+        return Math.min(Math.max(near, deepest.depth + MIN_KEYFRAME_STEP, Math.min(depth, far)), end.depth);
     }
 
     function schedule() {
-        const deepest = keyframes.at(-1)?.view.zoom ?? zoom / AHEAD;
-        if (pending || deepest >= end() || deepest > zoom * AHEAD) return;
+        const deepest = keyframes.at(-1)?.depth ?? depth - AHEAD;
+        if (pending || deepest >= end.depth || deepest > depth + AHEAD) return;
         pending = true;
         const started = epoch;
         const { width, height } = host.size();
-        const view = viewAt(nextKeyframeZoom());
+        const at = nextKeyframeDepth();
         const since = performance.now();
         const choose = rendered++ % CHOOSE_ITERATIONS_EVERY === 0;
-        host.renderKeyframe(view, Math.round(width * scale), Math.round(height * scale), choose).then((finished) => {
+        host.renderKeyframe(viewAt(at), Math.round(width * scale), Math.round(height * scale), choose).then((finished) => {
             if (!active || started !== epoch) return;
             pending = false;
+            const frame = { ...finished, depth: at };
             // Render time grows with the pixel count, so with the square of the scale
             const seconds = (performance.now() - since) / 1000;
             scale = keyframeScale(seconds, scale);
-            keyframes.push(finished);
+            keyframes.push(frame);
             // Only keyframes at least as deep as the one covering the zoom are still useful
-            const covering = keyframes.findLastIndex((frame) => frame.view.zoom <= zoom);
+            const covering = keyframes.findLastIndex((frame) => frame.depth <= depth);
             keyframes = keyframes.slice(Math.max(covering, 0));
-            if (zoom >= manualUntil) steer(finished);
+            if (depth >= manualUntil) steer(frame);
         });
     }
 
     // Keyframes deeper than the current zoom were rendered for the old path
     function dropAhead() {
-        keyframes = keyframes.filter((frame) => frame.view.zoom <= zoom || frame === shown);
+        keyframes = keyframes.filter((frame) => frame.depth <= depth || frame === shown);
         epoch++;
         pending = false;
     }
 
     function steer(frame) {
         const target = detailNear(frame, path.at(-1).target);
-        if (target) aimFrom(Math.max(frame.view.zoom, zoom), target);
+        if (target) aimFrom(Math.max(frame.depth, depth), target);
     }
 
     // The most detailed point of `frame` near `around`, scored on a coarse grid
@@ -290,9 +302,9 @@ export function createAutoZoom(host) {
         };
 
         // Keyframes span the view's width at any resolution
-        const cell = (host.pixelSize(frame.view) * host.size().width) / columns;
-        const centerX = difference(around.x, frame.view.x) / cell + columns / 2;
-        const centerY = difference(around.y, frame.view.y) / cell + rows / 2;
+        const { x, y, zoom } = frame.view;
+        const centerX = difference(around.x, x, zoom) * columns + columns / 2;
+        const centerY = difference(around.y, y, zoom) * columns + rows / 2;
         const radius = SEARCH_RADIUS * columns;
         let best = null;
         let bestScore = 0;
@@ -314,8 +326,7 @@ export function createAutoZoom(host) {
             }
         }
         if (!best) return null;
-        const [x, y] = pan(frame.view.x, frame.view.y, frame.view.zoom, (best.x - columns / 2) * cell, (best.y - rows / 2) * cell);
-        return { x, y };
+        return panned(frame.view, (best.x - columns / 2) / columns, (best.y - rows / 2) / columns);
     }
 
     // Zooms on and on into detail or, given a deeper view with its center on screen, flies there
@@ -323,12 +334,12 @@ export function createAutoZoom(host) {
         if (active) return;
         active = true;
         const view = host.view();
-        zoom = view.zoom;
-        destination = to;
-        flightSpeed = to ? Math.log2(to.zoom / zoom) / FLIGHT_SECONDS : 0;
+        depth = depthOf(view);
+        headFor(to);
         path = [];
-        aimFrom(zoom, to ?? view);
-        const finished = host.finished();
+        aimFrom(depth, to ?? view);
+        const latest = host.finished();
+        const finished = latest && { ...latest, depth: depthOf(latest.view) };
         keyframes = finished ? [finished] : [];
         shown = keyframes[0] ?? null;
         fading = null;
@@ -356,14 +367,10 @@ export function createAutoZoom(host) {
 
     // Heads for a point of the canvas instead, for a while
     function retarget(px, py) {
-        destination = null;
-        flightSpeed = 0;
-        const view = viewAt(zoom);
-        const { width, height } = host.size();
-        const size = host.pixelSize(view);
-        const [x, y] = pan(view.x, view.y, view.zoom, (px - width / 2) * size, (py - height / 2) * size);
-        aimFrom(zoom, { x, y });
-        manualUntil = zoom * MANUAL_ZOOM;
+        headFor(null);
+        const { dx, dy } = offsetFromCenter(host.size(), px, py);
+        aimFrom(depth, panned(viewAt(depth), dx, dy));
+        manualUntil = depth + MANUAL_DEPTH;
         dropAhead();
     }
 

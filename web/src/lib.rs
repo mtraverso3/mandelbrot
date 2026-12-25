@@ -4,7 +4,7 @@ mod supersample;
 
 use mandelbrot::{
     ColorBands, Coordinate, Light, MAX_STOPS, MAX_ZOOM, Outline, PRESETS, Palette, ReferenceOrbit,
-    RenderOptions, Renderer, Shading, Viewport, parse_color,
+    RenderOptions, Renderer, Shading, Viewport, Zoom, parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -14,11 +14,11 @@ thread_local! {
     static LAST: RefCell<Option<Renderer>> = const { RefCell::new(None) };
 }
 
-fn viewport(x: &str, y: &str, zoom: f64) -> Result<Viewport, JsError> {
+fn viewport(x: &str, y: &str, zoom: &str) -> Result<Viewport, JsError> {
     Ok(Viewport {
         center_x: x.parse()?,
         center_y: y.parse()?,
-        zoom,
+        zoom: zoom.parse()?,
     })
 }
 
@@ -104,8 +104,13 @@ fn bands(scale: f64, phase: f64) -> Option<ColorBands> {
     (!scale.is_nan()).then_some(ColorBands { scale, phase })
 }
 
+/// `[center_x, center_y, zoom]`
 fn to_strings(view: &Viewport) -> Vec<String> {
-    vec![view.center_x.to_string(), view.center_y.to_string()]
+    vec![
+        view.center_x.to_string(),
+        view.center_y.to_string(),
+        view.zoom.to_string(),
+    ]
 }
 
 /// Chooses the color bands of a view, carried on from the given ones unless they are NaN, and
@@ -115,7 +120,7 @@ fn to_strings(view: &Viewport) -> Vec<String> {
 pub fn set_up(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     width: u32,
     height: u32,
     max_iterations: Option<u32>,
@@ -172,7 +177,7 @@ pub fn last_orbit() -> js_sys::Array {
 pub fn share_orbit(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -208,7 +213,7 @@ pub fn share_orbit(
 pub fn render_rows_rgba(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -246,7 +251,7 @@ pub fn render_rows_rgba(
 pub fn render_escapes(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     width: u32,
     height: u32,
     max_iterations: u32,
@@ -309,7 +314,7 @@ pub fn recolor(
 pub fn render_pixels(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     width: u32,
     height: u32,
     samples: u32,
@@ -381,39 +386,34 @@ pub fn preset_names() -> Vec<String> {
 /// `[center_x, center_y, zoom]`
 #[wasm_bindgen(js_name = presetView)]
 pub fn preset_view(name: &str) -> Option<Vec<String>> {
-    mandelbrot::preset(name).map(|view| {
-        let mut parts = to_strings(&view);
-        parts.push(view.zoom.to_string());
-        parts
-    })
+    mandelbrot::preset(name).map(|view| to_strings(&view))
 }
 
-/// `[center_x, center_y]`
+/// `[center_x, center_y, zoom]` after moving by fractions of the view's width.
 #[wasm_bindgen]
 pub fn pan(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     dx: f64,
     dy: f64,
 ) -> Result<Vec<String>, JsError> {
     Ok(to_strings(&viewport(center_x, center_y, zoom)?.pan(dx, dy)))
 }
 
-/// `[center_x, center_y, zoom]`
+/// `[center_x, center_y, zoom]` after zooming in on a point that far from the center, in fractions
+/// of the view's width.
 #[wasm_bindgen(js_name = zoomAt)]
 pub fn zoom_at(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     dx: f64,
     dy: f64,
     factor: f64,
 ) -> Result<Vec<String>, JsError> {
-    let view = viewport(center_x, center_y, zoom)?.zoom_at(dx, dy, factor);
-    let mut parts = to_strings(&view);
-    parts.push(view.zoom.to_string());
-    Ok(parts)
+    let view = viewport(center_x, center_y, zoom)?;
+    Ok(to_strings(&view.zoom_at(dx, dy, factor)))
 }
 
 /// The Julia set of a point as RGBA, `size` pixels a side, which has to be even.
@@ -431,22 +431,21 @@ pub fn render_julia(x: f64, y: f64, size: u32, coloring: Coloring) -> Vec<u8> {
 pub fn find_minibrot(
     center_x: &str,
     center_y: &str,
-    zoom: f64,
+    zoom: &str,
     aspect: f64,
     max_iterations: u32,
 ) -> Result<Option<Vec<String>>, JsError> {
     let view = viewport(center_x, center_y, zoom)?;
     let found = mandelbrot::find_minibrot(&view, aspect, max_iterations as usize);
-    Ok(found.map(|minibrot| {
-        let mut parts = to_strings(&minibrot.view);
-        parts.push(minibrot.view.zoom.to_string());
-        parts
-    }))
+    Ok(found.map(|minibrot| to_strings(&minibrot.view)))
 }
 
+/// How far the coordinate `a` is past `b`, in widths of a view at `zoom`.
 #[wasm_bindgen]
-pub fn difference(a: &str, b: &str) -> Result<f64, JsError> {
-    Ok(a.parse::<Coordinate>()?.difference(&b.parse()?))
+pub fn difference(a: &str, b: &str, zoom: &str) -> Result<f64, JsError> {
+    let view = viewport(a, b, zoom)?;
+    let difference = view.center_x.difference(&view.center_y);
+    Ok((difference / view.width()).to_f64())
 }
 
 #[wasm_bindgen(js_name = normalizeCoordinate)]
@@ -455,6 +454,30 @@ pub fn normalize_coordinate(value: &str) -> Option<String> {
 }
 
 #[wasm_bindgen(js_name = maxZoom)]
-pub fn max_zoom() -> f64 {
-    MAX_ZOOM
+pub fn max_zoom() -> String {
+    MAX_ZOOM.to_string()
+}
+
+/// The zoom as other functions return it, or nothing if it is none or too deep.
+#[wasm_bindgen(js_name = normalizeZoom)]
+pub fn normalize_zoom(value: &str) -> Option<String> {
+    let zoom: Zoom = value.parse().ok()?;
+    (zoom <= MAX_ZOOM).then(|| zoom.to_string())
+}
+
+/// How many times as deep as `b` the zoom `a` is.
+#[wasm_bindgen(js_name = zoomRatio)]
+pub fn zoom_ratio(a: &str, b: &str) -> Result<f64, JsError> {
+    Ok(a.parse::<Zoom>()?.ratio(b.parse()?))
+}
+
+#[wasm_bindgen(js_name = zoomLog2)]
+pub fn zoom_log2(zoom: &str) -> Result<f64, JsError> {
+    Ok(zoom.parse::<Zoom>()?.log2())
+}
+
+/// The zoom that is 2 to the power of `log2`, up to the deepest.
+#[wasm_bindgen(js_name = zoomFromLog2)]
+pub fn zoom_from_log2(log2: f64) -> String {
+    Zoom::from_log2(log2).min(MAX_ZOOM).to_string()
 }

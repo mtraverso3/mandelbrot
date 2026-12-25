@@ -1,8 +1,8 @@
-use crate::Coordinate;
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
 use crate::perturbation::ReferenceOrbit;
 use crate::probe::Points;
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
+use crate::{Coordinate, Scaled, Zoom};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub struct Viewport {
     pub center_x: Coordinate,
     pub center_y: Coordinate,
-    pub zoom: f64,
+    pub zoom: Zoom,
 }
 
 impl Viewport {
@@ -19,33 +19,42 @@ impl Viewport {
         Self {
             center_x: Coordinate::from_f64(center_x),
             center_y: Coordinate::from_f64(center_y),
-            zoom,
+            zoom: Zoom::from(zoom),
         }
     }
 
+    /// How much of the plane the view shows from left to right.
+    pub fn width(&self) -> Scaled {
+        Scaled::from(BASE_VIEW_WIDTH) / self.zoom.scaled()
+    }
+
+    /// Moves by fractions of the view's width, in both directions.
     pub fn pan(&self, dx: f64, dy: f64) -> Self {
         let scale = center_digits(self.zoom);
+        let width = self.width();
         Self {
-            center_x: self.center_x.offset(dx, scale),
-            center_y: self.center_y.offset(dy, scale),
+            center_x: self.center_x.offset(width * dx.into(), scale),
+            center_y: self.center_y.offset(width * dy.into(), scale),
             zoom: self.zoom,
         }
     }
 
+    /// Zooms by `factor`, up to [`MAX_ZOOM`], while the point at (`dx`, `dy`) stays in place. That
+    /// is where it lies from the center, in fractions of the view's width.
     pub fn zoom_at(&self, dx: f64, dy: f64, factor: f64) -> Self {
         let zoom = (self.zoom * factor).min(MAX_ZOOM);
-        let keep = 1.0 - self.zoom / zoom;
+        let keep = self.width() * (1.0 - self.zoom.ratio(zoom)).into();
         let scale = center_digits(zoom);
         Self {
-            center_x: self.center_x.offset(dx * keep, scale),
-            center_y: self.center_y.offset(dy * keep, scale),
+            center_x: self.center_x.offset(keep * dx.into(), scale),
+            center_y: self.center_y.offset(keep * dy.into(), scale),
             zoom,
         }
     }
 }
 
-fn center_digits(zoom: f64) -> u32 {
-    zoom.max(1.0).log10().ceil() as u32 + 10
+fn center_digits(zoom: Zoom) -> u32 {
+    zoom.scaled().log10().max(0.0).ceil() as u32 + 10
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +114,8 @@ impl Default for RenderOptions {
 }
 
 pub(crate) const ESCAPE_RADIUS_SQR: f64 = 100.0 * 100.0;
-pub const PERTURBATION_ZOOM: f64 = 1e10;
-pub const MAX_ZOOM: f64 = 1e250;
+pub const PERTURBATION_ZOOM: Zoom = Zoom::from_f64(1e10);
+pub const MAX_ZOOM: Zoom = Zoom::from_f64(1e250);
 pub(crate) const LANES: usize = 8;
 const PROBE_COLUMNS: usize = 64;
 const MIN_BANDS: f64 = 4.0;
@@ -698,8 +707,8 @@ impl Renderer {
     }
 }
 
-fn zoom_band_scale(zoom: f64) -> f64 {
-    (zoom + 1.0).log2()
+fn zoom_band_scale(zoom: Zoom) -> f64 {
+    (zoom.scaled() + Scaled::from(1.0)).log2()
 }
 
 /// Maps pixels to offsets from the reference point, or from the view's center without one.
@@ -732,7 +741,7 @@ impl Frame {
             top: opts.height as f64 / 2.0,
             center_x: view.center_x.to_f64(),
             center_y: view.center_y.to_f64(),
-            pixel_size: BASE_VIEW_WIDTH / view.zoom / opts.width as f64,
+            pixel_size: view.width().to_f64() / opts.width as f64,
             bands,
             drawn_bands: opts.drawn_bands(bands),
             palette: opts.palette,
@@ -1148,7 +1157,7 @@ mod tests {
     fn cropped_renders_match_that_part_of_the_picture() {
         for zoom in [150.0, 1e12] {
             let view = Viewport {
-                zoom,
+                zoom: zoom.into(),
                 ..crate::preset("spirals").unwrap()
             };
             let opts = RenderOptions {
@@ -1168,7 +1177,7 @@ mod tests {
     fn points_on_the_grid_match_the_render() {
         for (zoom, shading) in [(1.0, Shading::Normal), (1e12, Shading::Flat)] {
             let view = Viewport {
-                zoom,
+                zoom: zoom.into(),
                 ..crate::preset("spirals").unwrap()
             };
             let opts = RenderOptions {
@@ -1200,8 +1209,8 @@ mod tests {
     #[test]
     fn zoom_at_keeps_the_anchor_in_place() {
         let view = Viewport::from_f64(-0.5, 0.25, 4.0);
-        let zoomed = view.zoom_at(0.1, -0.2, 8.0);
-        assert_eq!(zoomed.zoom, 32.0);
+        let zoomed = view.zoom_at(0.1 / 0.75, -0.2 / 0.75, 8.0);
+        assert_eq!(zoomed.zoom, 32.0.into());
         assert_eq!(zoomed.center_x.to_string(), "-0.4125");
         assert_eq!(zoomed.center_y.to_string(), "0.075");
         assert_eq!(view.zoom_at(0.0, 0.0, 1e300).zoom, MAX_ZOOM);
@@ -1210,10 +1219,10 @@ mod tests {
     #[test]
     fn deep_pans_keep_full_precision() {
         let view = Viewport {
-            zoom: 1e40,
+            zoom: 1e40.into(),
             ..Viewport::from_f64(-0.75, 0.1, 1.0)
         };
-        let moved = view.pan(3e-41, -1e-45);
+        let moved = view.pan(0.1, -1e-5 / 3.0);
         assert_eq!(
             moved.center_x.to_string(),
             "-0.74999999999999999999999999999999999999997"
@@ -1222,7 +1231,7 @@ mod tests {
             moved.center_y.to_string(),
             "0.099999999999999999999999999999999999999999999"
         );
-        assert_eq!(moved.pan(-3e-41, 1e-45), view);
+        assert_eq!(moved.pan(-0.1, 1e-5 / 3.0), view);
     }
 
     fn spread_iterations(low: f64, high: f64) -> Vec<f64> {
@@ -1326,7 +1335,7 @@ mod tests {
         let view = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e40,
+            zoom: 1e40.into(),
         };
         let full = RenderOptions {
             width: 800,
@@ -1356,7 +1365,7 @@ mod tests {
         let view = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e20,
+            zoom: 1e20.into(),
         };
         let opts = RenderOptions {
             width: 64,
@@ -1364,10 +1373,9 @@ mod tests {
             ..RenderOptions::default()
         };
         let first = Renderer::new(&view, &opts);
-        let width = BASE_VIEW_WIDTH / view.zoom;
         for moved in [
-            view.pan(width / 3.0, width / 5.0),
-            view.zoom_at(-width / 4.0, width / 4.0, 2.0),
+            view.pan(1.0 / 3.0, 1.0 / 5.0),
+            view.zoom_at(-0.25, 0.25, 2.0),
         ] {
             let fresh = Renderer::new(&moved, &opts);
             let bands = fresh.color_bands();
@@ -1393,7 +1401,7 @@ mod tests {
             center_y: "0.03033300303590165779311010118330780526875599532123"
                 .parse()
                 .unwrap(),
-            zoom: 4.7374e16,
+            zoom: 4.7374e16.into(),
         };
         let shallow = crate::preset("mini-mandelbrot").unwrap();
         for view in [shallow, deep] {
@@ -1412,7 +1420,7 @@ mod tests {
                 },
             );
             assert_eq!(chosen.color_bands(), direct.color_bands());
-            assert_eq!(chosen.render(), direct.render(), "zoom {:e}", view.zoom);
+            assert_eq!(chosen.render(), direct.render(), "zoom {}", view.zoom);
         }
     }
 
@@ -1437,7 +1445,7 @@ mod tests {
     #[test]
     fn rendering_with_another_renderers_orbit_matches_computing_it() {
         let view = Viewport {
-            zoom: 1e12,
+            zoom: 1e12.into(),
             ..crate::preset("spirals").unwrap()
         };
         let full = RenderOptions {
@@ -1469,7 +1477,7 @@ mod tests {
         let dendrite = Viewport {
             center_x: "0".parse().unwrap(),
             center_y: "1".parse().unwrap(),
-            zoom: 1e40,
+            zoom: 1e40.into(),
         };
         assert_eq!(auto_iterations(&dendrite, 400, 300), 1500);
         let minibrot = auto_iterations(

@@ -1,5 +1,5 @@
 import { readColors, writeColors } from './colors.js';
-import { maxZoom, normalizeCoordinate, presetNames } from './mandelbrot_web.js';
+import { normalizeCoordinate, normalizeZoom, presetNames } from './mandelbrot_web.js';
 import { presetFor } from './view.js';
 
 export const MAX_ITERATIONS = 10000000;
@@ -17,9 +17,9 @@ export function readHash() {
     const view = {
         x: normalizeCoordinate(params.get('x') ?? ''),
         y: normalizeCoordinate(params.get('y') ?? ''),
-        zoom: number('z'),
+        zoom: normalizeZoom(params.get('z') ?? ''),
     };
-    const validView = view.x !== undefined && view.y !== undefined && view.zoom > 0 && view.zoom <= maxZoom();
+    const validView = Object.values(view).every((value) => value !== undefined);
     const iterations = Math.round(number('it'));
     const fixed = iterations >= 1 && iterations <= MAX_ITERATIONS;
 

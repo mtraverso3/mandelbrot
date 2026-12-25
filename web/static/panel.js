@@ -2,9 +2,10 @@ import { setupColorControls, updateColorControls } from './colorpanel.js';
 import { maxZoom, presetNames } from './mandelbrot_web.js';
 import { DEFAULT_ITERATIONS, MAX_ITERATIONS } from './url.js';
 import { canMakeVideos, isDeepEnough } from './video.js';
-import { formatZoom, presetFor, shorten } from './view.js';
+import { depthOf, formatZoom, presetFor, shorten } from './view.js';
 
-const DEEP_ZOOM = 1e10;
+// In doublings of the zoom
+const DEEP = Math.log2(1e10);
 const EXPORT_SCALES = [1, 2, 4, 8];
 // Browsers refuse canvases with a longer side than this
 const MAX_CANVAS_SIDE = 16384;
@@ -31,12 +32,12 @@ export function updateControls(state, devices) {
     $('backend').value = devices.gpu === null ? 'cpu' : state.backend;
     $('iterations').value = state.iterations;
     $('auto-iterations').checked = state.autoIterations;
-    const digits = Math.max(15, Math.ceil(Math.log10(view.zoom)) + 5);
+    const digits = Math.max(15, Math.ceil(depthOf(view) * Math.log10(2)) + 5);
     const imaginary = view.y.startsWith('-') ? `− ${shorten(view.y.slice(1), digits)}` : `+ ${shorten(view.y, digits)}`;
     $('center').textContent = `${shorten(view.x, digits)} ${imaginary}i`;
     $('zoom').textContent = `${formatZoom(view.zoom)}×`;
-    $('zoom-limit').hidden = view.zoom < maxZoom();
-    $('deep-hint').hidden = state.autoIterations || view.zoom < DEEP_ZOOM;
+    $('zoom-limit').hidden = view.zoom !== maxZoom();
+    $('deep-hint').hidden = state.autoIterations || depthOf(view) < DEEP;
 }
 
 // Shows the `progress` a renderer reports
