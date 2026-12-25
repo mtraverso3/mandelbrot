@@ -1,4 +1,4 @@
-import { offsetFromCenter } from './view.js';
+import { offsetFromCenter, panned } from './view.js';
 
 // Each point of the Mandelbrot set stands for a Julia set. This shows that of the point under the
 // pointer, or at the center of the view without one, in a corner of the page.
@@ -54,8 +54,9 @@ export function createJulia(corner, host) {
         busy = true;
         const { x, y } = pointer ?? { x: 0.5, y: 0.5 };
         const { width, height } = host.canvas;
-        const { dx, dy } = offsetFromCenter(view, host.canvas, x * width, y * height);
-        worker.postMessage({ x: Number(view.x) + dx, y: Number(view.y) + dy, size, colors });
+        const { dx, dy } = offsetFromCenter(host.canvas, x * width, y * height);
+        const point = panned(view, dx, dy);
+        worker.postMessage({ x: Number(point.x), y: Number(point.y), size, colors });
     }
 
     function show(on) {

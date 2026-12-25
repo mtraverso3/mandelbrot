@@ -1,3 +1,4 @@
+use crate::scaled::Scaled;
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use num_traits::{Signed, Zero};
@@ -14,7 +15,7 @@ pub struct Coordinate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseCoordinateError(&'static str);
+pub struct ParseCoordinateError(pub(crate) &'static str);
 
 impl fmt::Display for ParseCoordinateError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -55,22 +56,22 @@ impl Coordinate {
         self.scale
     }
 
-    pub fn offset(&self, delta: f64, scale: u32) -> Self {
-        assert!(delta.is_finite(), "offsets must be finite");
+    /// This plus `delta`, rounded to `scale` decimal places.
+    pub fn offset(&self, delta: Scaled, scale: u32) -> Self {
         let scale = scale.min(MAX_DIGITS);
         let base = if scale >= self.scale {
             &self.digits * pow10(scale - self.scale)
         } else {
             div_round(&self.digits, &pow10(self.scale - scale))
         };
-        Self::new(base + scaled_f64(delta, scale), scale)
+        Self::new(base + delta.times_rounded(&pow10(scale)), scale)
     }
 
-    pub fn difference(&self, other: &Self) -> f64 {
+    pub fn difference(&self, other: &Self) -> Scaled {
         let scale = self.scale.max(other.scale);
         let diff =
             &self.digits * pow10(scale - self.scale) - &other.digits * pow10(scale - other.scale);
-        Self::new(diff, scale).to_f64()
+        Scaled::from_ratio(&diff, &pow10(scale))
     }
 
     pub(crate) fn to_fixed(&self, frac_bits: u32) -> BigInt {
@@ -78,7 +79,7 @@ impl Coordinate {
     }
 }
 
-fn pow10(exponent: u32) -> BigInt {
+pub(crate) fn pow10(exponent: u32) -> BigInt {
     num_traits::pow(BigInt::from(10), exponent as usize)
 }
 
@@ -91,72 +92,50 @@ fn div_round(numerator: &BigInt, denominator: &BigInt) -> BigInt {
     }
 }
 
-fn scaled_f64(value: f64, scale: u32) -> BigInt {
-    if value == 0.0 {
-        return BigInt::zero();
+/// The number `digits / 10^scale` that a decimal, with or without an exponent, stands for.
+pub(crate) fn parse_decimal(s: &str) -> Result<(BigInt, i64), ParseCoordinateError> {
+    let s = s.trim();
+    let (negative, unsigned) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (
+            mantissa,
+            exponent
+                .parse::<i64>()
+                .map_err(|_| ParseCoordinateError("invalid exponent"))?,
+        ),
+        None => (unsigned, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let all_digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    if integer.is_empty() && fraction.is_empty() || !all_digits(integer) || !all_digits(fraction) {
+        return Err(ParseCoordinateError("expected a decimal number"));
     }
-    let bits = value.abs().to_bits();
-    let raw_exponent = ((bits >> 52) & 0x7ff) as i32;
-    let fraction = bits & ((1 << 52) - 1);
-    let (mantissa, exponent) = if raw_exponent == 0 {
-        (fraction, -1074)
-    } else {
-        (fraction | (1 << 52), raw_exponent - 1075)
-    };
-    let scaled = BigInt::from(mantissa) * pow10(scale);
-    let magnitude = if exponent >= 0 {
-        scaled << exponent as usize
-    } else {
-        div_round(&scaled, &(BigInt::from(1) << (-exponent) as usize))
-    };
-    if value < 0.0 { -magnitude } else { magnitude }
+
+    let scale = fraction.len() as i64 - exponent;
+    let length = (integer.len() + fraction.len()) as i64;
+    if scale.abs() > MAX_DIGITS as i64 || length > MAX_DIGITS as i64 {
+        return Err(ParseCoordinateError("too many digits"));
+    }
+    let magnitude: BigInt = format!("0{integer}{fraction}")
+        .parse()
+        .expect("validated digits");
+    Ok((if negative { -magnitude } else { magnitude }, scale))
 }
 
 impl FromStr for Coordinate {
     type Err = ParseCoordinateError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let s = s.trim();
-        let (negative, unsigned) = match s.as_bytes().first() {
-            Some(b'-') => (true, &s[1..]),
-            Some(b'+') => (false, &s[1..]),
-            _ => (false, s),
-        };
-        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (
-                mantissa,
-                exponent
-                    .parse::<i64>()
-                    .map_err(|_| ParseCoordinateError("invalid exponent"))?,
-            ),
-            None => (unsigned, 0),
-        };
-        let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        let all_digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
-        if integer.is_empty() && fraction.is_empty()
-            || !all_digits(integer)
-            || !all_digits(fraction)
-        {
-            return Err(ParseCoordinateError("expected a decimal number"));
-        }
-
-        let scale = fraction.len() as i64 - exponent;
-        let length = (integer.len() + fraction.len()) as i64;
-        if scale.abs() > MAX_DIGITS as i64 || length > MAX_DIGITS as i64 {
-            return Err(ParseCoordinateError("too many digits"));
-        }
-        let magnitude: BigInt = format!("0{integer}{fraction}")
-            .parse()
-            .expect("validated digits");
-        let (magnitude, scale) = if scale < 0 {
-            (magnitude * pow10(scale.unsigned_abs() as u32), 0)
+        let (digits, scale) = parse_decimal(s)?;
+        Ok(if scale < 0 {
+            Self::new(digits * pow10(scale.unsigned_abs() as u32), 0)
         } else {
-            (magnitude, scale as u32)
-        };
-        Ok(Self::new(
-            if negative { -magnitude } else { magnitude },
-            scale,
-        ))
+            Self::new(digits, scale as u32)
+        })
     }
 }
 
@@ -245,21 +224,33 @@ mod tests {
     fn offset_is_exact_at_requested_scale() {
         let base = c("-1.249559196000000000000000000001");
         assert_eq!(
-            base.offset(0.5, 30).to_string(),
+            base.offset(0.5.into(), 30).to_string(),
             "-0.749559196000000000000000000001"
         );
         assert_eq!(
-            c("1").offset(2f64.powi(-40), 12).to_string(),
+            c("1").offset(2f64.powi(-40).into(), 12).to_string(),
             "1.000000000001"
         );
         assert_eq!(
-            c("0").offset(-1e-30, 35).to_string(),
+            c("0").offset((-1e-30).into(), 35).to_string(),
             "-0.000000000000000000000000000001"
         );
         assert_eq!(
             c("0.1").difference(&c("0.1000000000000000000000000000000000001")),
-            -1e-37
+            Scaled::from(-1e-37)
         );
+    }
+
+    #[test]
+    fn offsets_and_differences_reach_past_f64() {
+        let base = c("-1.25");
+        let near = c(&format!("-1.25{}3", "0".repeat(997)));
+        let delta = base.difference(&near);
+        assert_eq!(delta.to_f64(), 0.0);
+        assert!((delta.log10() - (3f64.log10() - 1000.0)).abs() < 1e-9);
+        assert_eq!(near.offset(delta, 1010), base);
+        assert_eq!(base.offset(-delta, 1010), near);
+        assert_eq!(base.offset(delta, 990), base);
     }
 
     #[test]

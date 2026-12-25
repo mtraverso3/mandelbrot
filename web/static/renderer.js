@@ -2,7 +2,7 @@ import { canKeepBands } from './bands.js';
 import { toColoring, tracksDerivative } from './colors.js';
 import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { createPainter } from './painter.js';
-import { formatZoom, pixelSize, shorten } from './view.js';
+import { formatZoom, shorten } from './view.js';
 import { compileWasm } from './wasm.js';
 
 const PREVIEW_DIVISOR = 4;
@@ -313,8 +313,7 @@ export function createRenderer(state, screen, host) {
             && last.colors === state.colors
             && last.samples === antialiasSamples();
         if (!same) return null;
-        const pixel = pixelSize(view, canvas);
-        const moved = ['x', 'y'].map((axis) => difference(view[axis], last.job.view[axis]) / pixel);
+        const moved = ['x', 'y'].map((axis) => difference(view[axis], last.job.view[axis], view.zoom) * width);
         const [dx, dy] = moved.map(Math.round);
         const exact = Math.hypot(moved[0] - dx, moved[1] - dy) < SHIFT_TOLERANCE;
         if (!exact || (!dx && !dy) || Math.abs(dx) >= width || Math.abs(dy) >= height) return null;

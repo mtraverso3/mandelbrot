@@ -8,6 +8,7 @@ mod tests;
 
 use crate::PackedEscape;
 use crate::ReferenceOrbit;
+use crate::Zoom;
 use crate::render::{
     ColorBands, Escape, Outcome, PERTURBATION_ZOOM, Probe, RenderOptions, Renderer, Viewport,
 };
@@ -19,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Past this, pixel offsets approach the smallest normal f32, so they start out with a
 /// separate exponent.
-const DEEP_ZOOM: f64 = 1e30;
+const DEEP_ZOOM: Zoom = Zoom::from_f64(1e30);
 const WORKGROUP_SIZE: u32 = 8;
 /// The sample of a pixel that is neither escaped nor known to be interior.
 const UNDECIDED: u32 = u32::MAX - 1;

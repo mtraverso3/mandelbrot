@@ -3,7 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use image::{ImageFormat, ImageResult, Rgb, RgbImage};
 use mandelbrot::{
     Coordinate, Light, MAX_ZOOM, Outline, PRESETS, Palette, RenderOptions, Renderer, Shading,
-    Viewport, downsample, parse_color, preset, render,
+    Viewport, Zoom, downsample, parse_color, preset, render,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -98,8 +98,8 @@ struct PresetArgs {
     location: String,
 
     /// Zoom multiplier applied to the preset
-    #[arg(short, long, default_value_t = 1.0, value_parser = positive)]
-    zoom: f64,
+    #[arg(short, long, default_value = "1")]
+    zoom: Zoom,
 }
 
 #[derive(Args, Debug)]
@@ -113,8 +113,8 @@ struct CustomArgs {
     y: Coordinate,
 
     /// Zoom factor, where 1 shows the whole set (up to 1e250)
-    #[arg(short, value_parser = positive)]
-    zoom: f64,
+    #[arg(short)]
+    zoom: Zoom,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -312,7 +312,7 @@ fn main() -> ExitCode {
     };
     if view.zoom > MAX_ZOOM {
         eprintln!(
-            "Error: zoom {:e} is past the deepest supported zoom of {MAX_ZOOM:e}",
+            "Error: zoom {} is past the deepest supported zoom of {MAX_ZOOM}",
             view.zoom
         );
         return ExitCode::FAILURE;

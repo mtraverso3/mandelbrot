@@ -1,7 +1,7 @@
 use super::*;
 use crate::recolor::PACKED_INTERIOR;
 use crate::render::colorings;
-use crate::{RenderOptions, Shading, Viewport, preset, render};
+use crate::{RenderOptions, Shading, Viewport, Zoom, preset, render};
 
 /// A renderer of its own for each test, on a device they share: the Vulkan loader can crash when
 /// one thread opens or closes a device while another uses its own.
@@ -93,7 +93,7 @@ fn assert_variant_close_to_exact(
     let flipped = pairs().filter(|(a, e)| a.is_some() != e.is_some()).count();
     let mismatches = pairs().filter(|(a, e)| a != e).count();
     eprintln!(
-        "zoom {:e}{}: {mismatches}/{} differ, {flipped} flipped",
+        "zoom {}{}: {mismatches}/{} differ, {flipped} flipped",
         view.zoom,
         if variant.deep { " (deep)" } else { "" },
         expected.len()
@@ -134,7 +134,7 @@ fn deep_seahorse() -> Viewport {
         center_y: "0.03033300303590165779311010118330780526875599532123"
             .parse()
             .unwrap(),
-        zoom: 4.7374e16,
+        zoom: 4.7374e16.into(),
     }
 }
 
@@ -190,7 +190,7 @@ fn points_on_the_grid_match_the_render() {
             ..RenderOptions::default()
         };
         let view = Viewport {
-            zoom,
+            zoom: zoom.into(),
             ..preset("spirals").unwrap()
         };
         let renderer = Renderer::new(&view, &opts);
@@ -235,11 +235,11 @@ fn views_too_large_for_the_gpu_are_refused() {
     assert!(matches!(result, Err(GpuError::TooLarge(_))));
 }
 
-fn misiurewicz_i(zoom: f64) -> Viewport {
+fn misiurewicz_i(zoom: impl Into<Zoom>) -> Viewport {
     Viewport {
         center_x: "0".parse().unwrap(),
         center_y: "1".parse().unwrap(),
-        zoom,
+        zoom: zoom.into(),
     }
 }
 
@@ -250,7 +250,7 @@ const PERIOD_3_NUCLEUS: &str =
 
 #[test]
 fn close_to_exact_past_f32_range() {
-    for zoom in [1e40, 1e100, 1e200, crate::MAX_ZOOM] {
+    for zoom in [1e40.into(), 1e100.into(), 1e200.into(), crate::MAX_ZOOM] {
         assert_close_to_exact(misiurewicz_i(zoom), 3000, 0.01);
     }
 }
@@ -265,7 +265,7 @@ fn close_to_exact_around_deep_minibrots() {
         center_y: "0.654575735382384482097983996380796959871583151918"
             .parse()
             .unwrap(),
-        zoom: 5.719660313152768e37,
+        zoom: 5.719660313152768e37.into(),
     };
     // Its texture is chaotic, but the minibrot's shape is not
     assert_close_to_exact(reported, 96000, 0.7);
@@ -285,7 +285,7 @@ fn deep_path_close_to_exact_at_shallow_zoom() {
     let nucleus = Viewport {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: "0".parse().unwrap(),
-        zoom: 40.0,
+        zoom: 40.0.into(),
     };
     assert_deep_close_to_exact(nucleus, 3000, 0.01);
 }
@@ -296,7 +296,7 @@ fn deep_view_inside_a_minibrot_stays_interior() {
     let view = Viewport {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: format!("0.{}1", "0".repeat(44)).parse().unwrap(),
-        zoom: 1e40,
+        zoom: 1e40.into(),
     };
     let opts = RenderOptions {
         width: 32,
@@ -326,7 +326,7 @@ fn shading_does_not_change_escapes() {
             let renderer = Renderer::new(&view, &opts);
             escapes(&gpu, &renderer, Variant::new(&renderer))
         });
-        assert_eq!(normal, flat, "zoom {:e}", view.zoom);
+        assert_eq!(normal, flat, "zoom {}", view.zoom);
     }
 }
 
@@ -372,7 +372,7 @@ fn colors_match_the_cpu() {
             let pixels = (opts.width * opts.height) as usize;
             assert!(
                 differing * 100 <= pixels,
-                "{differing}/{pixels} pixels differ at zoom {:e}, {}, {:?}",
+                "{differing}/{pixels} pixels differ at zoom {}, {}, {:?}",
                 view.zoom,
                 opts.palette,
                 opts.shading
@@ -384,10 +384,10 @@ fn colors_match_the_cpu() {
 #[test]
 fn auto_iterations_match_the_cpu() {
     let gpu = gpu_renderer();
-    let nucleus = |zoom| Viewport {
+    let nucleus = |zoom: f64| Viewport {
         center_x: PERIOD_3_NUCLEUS.parse().unwrap(),
         center_y: "0".parse().unwrap(),
-        zoom,
+        zoom: zoom.into(),
     };
     for view in [
         preset("mandelbrot").unwrap(),
@@ -401,7 +401,7 @@ fn auto_iterations_match_the_cpu() {
             assert_eq!(
                 gpu.auto_iterations(&view, width, height).unwrap(),
                 crate::auto_iterations(&view, width, height),
-                "zoom {:e} at {width}x{height}",
+                "zoom {} at {width}x{height}",
                 view.zoom
             );
         }
@@ -426,7 +426,7 @@ fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
         let on_gpu = pollster::block_on(gpu.continuing(&view, &opts, None, None, || false));
         let actual = on_gpu.unwrap().unwrap().color_bands();
         let expected = Renderer::new(&view, &opts).color_bands();
-        eprintln!("zoom {:e}: {actual:?}, on the CPU {expected:?}", view.zoom);
+        eprintln!("zoom {}: {actual:?}, on the CPU {expected:?}", view.zoom);
         assert!((actual.scale / expected.scale - 1.0).abs() < 0.05);
         assert!((actual.phase - expected.phase).abs() < 0.2);
     }
@@ -478,11 +478,10 @@ fn a_nearby_reference_is_as_exact_as_a_central_one() {
         misiurewicz_i(1e20),
         misiurewicz_i(1e40),
     ] {
-        let width = 3.0 / view.zoom;
         let first = Renderer::unprobed_for_gpu(&view, &opts, None);
         for moved in [
-            view.pan(width / 3.0, width / 5.0),
-            view.zoom_at(-width / 4.0, width / 4.0, 2.0),
+            view.pan(1.0 / 3.0, 1.0 / 5.0),
+            view.zoom_at(-0.25, 0.25, 2.0),
         ] {
             let exact = exact_escapes(&Renderer::new(&moved, &opts));
             let [central, nearby] = [None, Some(&first)].map(|previous| {
@@ -493,10 +492,10 @@ fn a_nearby_reference_is_as_exact_as_a_central_one() {
                 escapes.iter().zip(&exact).filter(|(a, e)| a != e).count()
             });
             eprintln!(
-                "zoom {:e}: {nearby} differ, {central} from a central one",
+                "zoom {}: {nearby} differ, {central} from a central one",
                 moved.zoom
             );
-            assert!(nearby <= central + 10, "zoom {:e}", moved.zoom);
+            assert!(nearby <= central + 10, "zoom {}", moved.zoom);
         }
     }
 }
@@ -522,7 +521,7 @@ fn kept_buffers_draw_the_same_picture() {
     };
     let deep = deep_seahorse();
     let first = Renderer::unprobed_for_gpu(&deep, &small, None);
-    let moved = deep.pan(1.0 / deep.zoom, 0.0);
+    let moved = deep.pan(1.0 / 3.0, 0.0);
     let renderers = [
         Renderer::unprobed_for_gpu(&deep, &large, Some(&first)),
         Renderer::unprobed_for_gpu(&deep, &fewer, Some(&first)),
@@ -573,7 +572,7 @@ fn bulb_test_matches_the_cpu_on_their_boundaries() {
             let view = Viewport {
                 center_x: x.parse().unwrap(),
                 center_y: y.parse().unwrap(),
-                zoom,
+                zoom: zoom.into(),
             };
             let opts = RenderOptions {
                 width: 64,
@@ -636,7 +635,7 @@ fn recolored_escapes_match_a_fresh_render() {
         assert!(finished.unwrap());
         assert_eq!(escapes.len(), 37 * 23);
         let escaped = escapes.iter().filter(|&&e| e != PACKED_INTERIOR).count();
-        assert!(escaped * 4 > escapes.len(), "zoom {:e}", view.zoom);
+        assert!(escaped * 4 > escapes.len(), "zoom {}", view.zoom);
 
         for opts in colorings(opts) {
             let fresh = gpu.render(&view, &opts).unwrap();
@@ -645,7 +644,7 @@ fn recolored_escapes_match_a_fresh_render() {
                 let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
                 assert!(
                     close,
-                    "pixel {i} at zoom {:e}, {}, {:?}: {a:?}, {b:?}",
+                    "pixel {i} at zoom {}, {}, {:?}: {a:?}, {b:?}",
                     view.zoom, opts.palette, opts.shading
                 );
             }

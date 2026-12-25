@@ -13,7 +13,7 @@ import { createRenderer } from './renderer.js';
 import { createScreen } from './screen.js';
 import * as url from './url.js';
 import { makeVideo } from './video.js';
-import { formatZoom, leadsTo, pixelSize, presetFor, rectIn, zoomAt } from './view.js';
+import { formatZoom, leadsTo, presetFor, rectIn, zoomAt } from './view.js';
 import { compileWasm } from './wasm.js';
 
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
@@ -57,7 +57,6 @@ const autoZoom = createAutoZoom({
         if (withControls) writeUrl(false);
     },
     size: () => ({ width: canvas.width, height: canvas.height }),
-    pixelSize: (view) => pixelSize(view, canvas),
     finished: screen.finished,
     renderKeyframe: renderer.renderKeyframe,
     rectIn: (source, view) => rectIn(source, view, canvas),

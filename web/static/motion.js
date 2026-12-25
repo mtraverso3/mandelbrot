@@ -1,5 +1,5 @@
-import { difference, pan } from './mandelbrot_web.js';
-import { pixelSize } from './view.js';
+import { difference, zoomRatio } from './mandelbrot_web.js';
+import { depthOf, magnified, panned } from './view.js';
 
 // Keeps the picture up with a view that moves many times in a row, by the wheel, held keys or
 // fingers. Every screen refresh stretches the finished frames over the view, while new frames of
@@ -10,8 +10,9 @@ const FRAME_SECONDS = 0.05;
 const MIN_FRAME_SCALE = 0.25;
 // Frames show this much more than the view, as moving on uncovers what is around it
 const MARGIN = 1.25;
-// Choosing iterations can cost more than a frame, so only this much zoom chooses them again
-const CHOOSE_ITERATIONS_EVERY = 8;
+// Choosing iterations can cost more than a frame, so only this many doublings of the zoom choose
+// them again
+const CHOOSE_ITERATIONS_EVERY = 3;
 // Seconds to cover most of the way to the view when gliding
 const GLIDE_SECONDS = 0.05;
 // In pixels at the edge of the canvas
@@ -35,7 +36,7 @@ export function createMotion(host) {
     // Bumped to disown the frame in flight
     let epoch = 0;
     let pending = false;
-    // The view the last frame was started for, and its zoom when iterations were last chosen
+    // The view the last frame was started for, and its depth when iterations were last chosen
     let framed = null;
     let chosenAt = 0;
     let scale = 1;
@@ -50,7 +51,7 @@ export function createMotion(host) {
         if (!active) {
             active = true;
             shown = framed = from;
-            chosenAt = from.zoom;
+            chosenAt = depthOf(from);
             scale = fitScale(host.lastRenderSeconds(), 1);
             lastTime = null;
         }
@@ -89,30 +90,29 @@ export function createMotion(host) {
     function glided(dt) {
         const size = host.size();
         const left = Math.exp(-dt / GLIDE_SECONDS);
-        const dx = difference(shown.x, target.x);
-        const dy = difference(shown.y, target.y);
-        const ratio = target.zoom / shown.zoom;
-        const zoom = target.zoom / ratio ** left;
+        const dx = difference(shown.x, target.x, target.zoom);
+        const dy = difference(shown.y, target.y, target.zoom);
+        const ratio = zoomRatio(target.zoom, shown.zoom);
+        const factor = ratio ** -left;
         const centered = Math.abs(ratio - 1) < 1e-6 ? left : (ratio ** left - 1) / (ratio - 1);
-        const off = Math.max(Math.abs(dx), Math.abs(dy)) * centered / pixelSize(target, size);
+        const off = Math.max(Math.abs(dx), Math.abs(dy)) * centered * size.width;
         const stretch = Math.abs(ratio ** left - 1) * Math.max(size.width, size.height) / 2;
         if (off < GLIDE_TOLERANCE && stretch < GLIDE_TOLERANCE) return target;
-        const [x, y] = pan(target.x, target.y, zoom, dx * centered, dy * centered);
-        return { x, y, zoom };
+        return panned(magnified(target, factor), dx * centered * factor, dy * centered * factor);
     }
 
     function renderFrame() {
         if (pending || framed === target) return;
         pending = true;
-        const zoomsIn = target.zoom > framed.zoom;
+        const zoomsIn = zoomRatio(target.zoom, framed.zoom) > 1;
         framed = target;
         const started = epoch;
         const since = performance.now();
         const { width, height } = host.size();
-        const farther = Math.max(target.zoom / chosenAt, chosenAt / target.zoom);
-        const choose = farther >= CHOOSE_ITERATIONS_EVERY;
-        if (choose) chosenAt = target.zoom;
-        const view = zoomsIn ? target : { ...target, zoom: target.zoom / MARGIN };
+        const depth = depthOf(target);
+        const choose = Math.abs(depth - chosenAt) >= CHOOSE_ITERATIONS_EVERY;
+        if (choose) chosenAt = depth;
+        const view = zoomsIn ? target : magnified(target, 1 / MARGIN);
         const across = (side) => Math.max(1, Math.round(side * scale));
         host.renderKeyframe(view, across(width), across(height), choose).then((frame) => {
             if (started !== epoch) return;

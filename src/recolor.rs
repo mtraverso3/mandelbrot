@@ -143,7 +143,7 @@ mod tests {
     fn recolored_escapes_match_a_fresh_render() {
         let far_out = Viewport::from_f64(0.0, 0.0, 1e-3);
         let deep = Viewport {
-            zoom: 1e12,
+            zoom: 1e12.into(),
             ..preset("spirals").unwrap()
         };
         for view in [
@@ -170,7 +170,7 @@ mod tests {
                     let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
                     assert!(
                         close && b[3] == 255,
-                        "pixel {i} at zoom {:e}, {}, {:?}: {a:?}, {b:?}",
+                        "pixel {i} at zoom {}, {}, {:?}: {a:?}, {b:?}",
                         view.zoom,
                         opts.palette,
                         opts.shading
