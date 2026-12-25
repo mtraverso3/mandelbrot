@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798192291633,
+  "lastUpdate": 1798192915423,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -4332,6 +4332,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.5",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 93.57 ms, max 97.86 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "2b1b71d305de48c5f644e65ba617fe6f04ef8e83",
+          "message": "Fade points near the set into an outline\n\nFilaments thinner than a pixel show as grain. The estimated distance to\nthe set tells which points those are, so they can fade into one color\ninstead and show as smooth lines. The reach is relative to the image's\nwidth, so previews, exports and shared links look alike.\n\nPacked escapes now hold the distance too, in bits that the count's\nfraction and the normal's direction did not need, so outlines recolor\nwithout iterating again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUy17qZBKxVnaT6Syg6",
+          "timestamp": "2026-12-25T01:59:26-08:00",
+          "tree_id": "f286cb538c9bca61ee744c18fc53c51e919ba81b",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/2b1b71d305de48c5f644e65ba617fe6f04ef8e83"
+        },
+        "date": 1798192915074,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 72.8,
+            "range": "± 4.24",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 69.89 ms, max 85.04 ms, 14 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 44.05,
+            "range": "± 0.94",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 43.15 ms, max 46.64 ms, 23 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 958.85,
+            "range": "± 31.72",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 948.27 ms, max 1023.00 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 602.38,
+            "range": "± 2.33",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 596.62 ms, max 602.61 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 888.42,
+            "range": "± 2.82",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 883.31 ms, max 891.84 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 624.58,
+            "range": "± 9.12",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 605.21 ms, max 631.22 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 178.62,
+            "range": "± 0.3",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 178.21 ms, max 179.21 ms, 6 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 897.63,
+            "range": "± 4.24",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 889.74 ms, max 899.53 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 576.67,
+            "range": "± 1.19",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 574.47 ms, max 577.21 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 142.06,
+            "range": "± 1.21",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 139.90 ms, max 144.03 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 58.36,
+            "range": "± 0.96",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 58.25 ms, max 62.12 ms, 18 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 106.51,
+            "range": "± 0.95",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 104.84 ms, max 108.08 ms, 10 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 30.51,
+            "range": "± 1.22",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 27.58 ms, max 32.98 ms, 33 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 179.7,
+            "range": "± 1.94",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 178.81 ms, max 183.92 ms, 6 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
