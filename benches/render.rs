@@ -88,6 +88,7 @@ struct Sampling {
     min_time: Duration,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Workload {
     Render {
         view: Viewport,

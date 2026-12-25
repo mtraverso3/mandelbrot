@@ -40,6 +40,7 @@ html, body {
 
 #panel {
     position: fixed;
+    z-index: 1;
     top: 12px;
     left: 12px;
     width: min(300px, calc(100vw - 24px));
@@ -55,6 +56,12 @@ html, body {
     align-items: center;
     justify-content: space-between;
     padding: 10px 12px;
+}
+
+#panel-body {
+    max-height: calc(100vh - 80px);
+    max-height: calc(100dvh - 80px);
+    overflow-y: auto;
 }
 
 #panel h1 {
@@ -191,6 +198,63 @@ details[open] summary {
 .section {
     display: grid;
     gap: 10px;
+}
+
+input[type="range"] {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
+input[type="color"] {
+    width: 44px;
+    height: 30px;
+    padding: 3px;
+    cursor: pointer;
+}
+
+.row.stop {
+    justify-content: space-between;
+    align-items: center;
+}
+
+.row.stop:has(#stop-color) {
+    grid-template-columns: auto 1fr;
+}
+
+#gradient {
+    position: relative;
+    height: 28px;
+    margin: 0 8px 10px;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px var(--panel-border);
+    cursor: copy;
+    touch-action: none;
+}
+
+#gradient button {
+    position: absolute;
+    top: 14px;
+    width: 12px;
+    height: 22px;
+    margin-left: -6px;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 5px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+#gradient button.selected {
+    z-index: 1;
+    border-color: var(--accent);
+    outline: 1px solid var(--accent);
+}
+
+#gradient button.removing {
+    opacity: 0.3;
 }
 
 .caption {

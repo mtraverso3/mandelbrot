@@ -1,6 +1,7 @@
 import { canKeepBands } from './bands.js';
 import { toColoring } from './colors.js';
 import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
+import { createPainter } from './painter.js';
 import { formatZoom, pixelSize, shorten } from './view.js';
 
 const PREVIEW_DIVISOR = 4;
@@ -17,6 +18,11 @@ const CPU_AUTO_SAMPLES = 2;
 const MAX_REFINE_ROUNDS = 16;
 // Summed channel change below which a pixel stops getting more points
 const SETTLED = 4;
+// Points that tell which color is in the middle
+const MEDIAN_SAMPLES = 2000;
+// As in recolor.rs
+const INTERIOR = 0xffffffff;
+const COUNT_BIAS = 16;
 const TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
     const v = i / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -56,6 +62,7 @@ export function createRenderer(state, screen, host) {
     // and to keep what stays in view after a pan. `normals` is whether that includes the
     // directions shading needs, `smoothed` whether `frame`, its picture, is.
     let last = null;
+    const painter = createPainter();
 
     function startWorkers() {
         const count = Math.min(navigator.hardwareConcurrency || 4, 16);
@@ -326,22 +333,66 @@ export function createRenderer(state, screen, host) {
     // to be rendered again for that
     function recolor() {
         if (!canRecolor()) return false;
-        stop();
-        const { bands, job: { view, width, height, escapes } } = last;
-        const pixels = width * height;
-        job = { view, bands, started: performance.now(), onGpu: usesGpu(), width, height, escapes, pixels, done: pixels };
+        const { bands, job: { width, height, escapes } } = last;
+        restartLast({ started: performance.now() });
         ctx.putImageData(colored(escapes, bands, width), 0, 0);
-        last = {
-            ...last,
-            job,
-            colors: state.colors,
-            samples: antialiasSamples(),
-            smoothed: false,
-            frame: screen.keep(view, bands),
-        };
+        keepColors();
         smooth('full', bands);
         reportProgress();
         return true;
+    }
+
+    // Like `recolor`, but for colors that go on changing: fast, and leaving edges unsmoothed.
+    // `recolor` or `keepPreview` has to follow once they stop.
+    function previewColors() {
+        if (!canRecolor()) return false;
+        const picture = painter.paint(last.job, last.bands, state.colors);
+        if (!picture) return recolor();
+        if (!job?.previewing) {
+            restartLast({ previewing: true, elapsed: lastRenderSeconds * 1000 });
+            reportProgress();
+        }
+        ctx.drawImage(picture, 0, 0);
+        return true;
+    }
+
+    // Makes the colors of a preview those that moving the view starts from
+    function keepPreview() {
+        if (job?.previewing && last.colors !== state.colors) keepColors();
+    }
+
+    // Puts a job in charge that has already rendered what the last one did
+    function restartLast(fields) {
+        stop();
+        const { bands, job: { view, width, height, escapes } } = last;
+        const pixels = width * height;
+        job = { view, bands, onGpu: usesGpu(), width, height, escapes, pixels, done: pixels, ...fields };
+        last = { ...last, job };
+    }
+
+    function keepColors() {
+        last = {
+            ...last,
+            colors: state.colors,
+            samples: antialiasSamples(),
+            smoothed: false,
+            frame: screen.keep(last.job.view, last.bands),
+        };
+    }
+
+    // The color position of the last render's median point, before density and shift
+    function medianPosition() {
+        if (!last) return 0;
+        const { bands: [scale, phase], job: { escapes } } = last;
+        const counts = [];
+        const step = 2 * Math.max(1, Math.floor(escapes.length / 2 / MEDIAN_SAMPLES));
+        for (let i = 1; i < escapes.length; i += step) {
+            // The high words, which hold the count from its eighth binary place up
+            if (escapes[i] !== INTERIOR) counts.push(escapes[i] / 256 - COUNT_BIAS);
+        }
+        if (!counts.length) return 0;
+        counts.sort((a, b) => a - b);
+        return counts[counts.length >> 1] / scale + phase;
     }
 
     function colored(escapes, bands, width) {
@@ -498,7 +549,8 @@ export function createRenderer(state, screen, host) {
     // Smooths a pass once all its rows are drawn, or finishes it where that is turned off
     function smooth(pass, bands) {
         const samples = pass === 'keyframe' ? 1 : antialiasSamples();
-        if (samples > 1) {
+        // Cycling colors would drop the smoothing right away
+        if (samples > 1 && !(pass === 'full' && state.colors.cycling)) {
             startRefine(pass, bands, samples);
         } else {
             finishPass(pass);
@@ -509,7 +561,7 @@ export function createRenderer(state, screen, host) {
         job.elapsed = performance.now() - job.started;
         if (pass === 'full') {
             if (job.refine) last.frame = screen.keep(state.view, job.refine.bands);
-            last.smoothed = true;
+            last.smoothed = !state.colors.cycling;
         }
         if (pass === 'export') finishExport();
         if (pass === 'keyframe') job.resolve({ canvas: job.target, view: job.view, bands: state.bands });
@@ -662,6 +714,10 @@ export function createRenderer(state, screen, host) {
         start,
         render,
         recolor,
+        previewColors,
+        keepPreview,
+        medianPosition,
+        canRecolor,
         renderKeyframe,
         exportImage,
         stop,

@@ -18,9 +18,13 @@
     <link rel="modulepreload" href="main.js">
     <link rel="modulepreload" href="autozoom.js">
     <link rel="modulepreload" href="bands.js">
+    <link rel="modulepreload" href="colorpanel.js">
     <link rel="modulepreload" href="colors.js">
+    <link rel="modulepreload" href="cycle.js">
+    <link rel="modulepreload" href="gradient.js">
     <link rel="modulepreload" href="input.js">
     <link rel="modulepreload" href="motion.js">
+    <link rel="modulepreload" href="painter.js">
     <link rel="modulepreload" href="panel.js">
     <link rel="modulepreload" href="renderer.js">
     <link rel="modulepreload" href="screen.js">
@@ -55,18 +59,61 @@
             <p id="zoom-limit" hidden>This is the deepest supported zoom.</p>
             <p class="hint" id="deep-hint" hidden>Deep views need more iterations: raise the limit if the image is mostly white.</p>
 
-            <details id="settings">
-                <summary>Settings</summary>
+            <details id="colors">
+                <summary>Colors</summary>
                 <div class="section">
+                    <div class="field">
+                        <label for="palette">Palette</label>
+                        <div class="row">
+                            <select id="palette"></select>
+                            <button id="random-palette" type="button" title="Make up a new palette">Surprise me</button>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <div id="gradient" role="group" aria-label="Palette colors"></div>
+                        <div class="row stop">
+                            <input id="stop-color" type="color" aria-label="Selected color">
+                            <button id="remove-stop" type="button" title="Take the selected color out (Delete)">Remove color</button>
+                        </div>
+                        <p class="hint">Click the bar to add a color, drag a color to move it.</p>
+                    </div>
+                    <label>Density
+                        <input id="density" type="range" min="-4" max="4" step="0.05">
+                    </label>
+                    <label>Shift
+                        <input id="shift" type="range" min="0" max="1" step="0.001">
+                    </label>
+                    <div class="row">
+                        <button id="cycle" type="button" aria-pressed="false" title="Keep moving the colors along the palette">▶ Cycle colors</button>
+                        <select id="cycle-speed" aria-label="Cycling speed" title="Cycling speed">
+                            <option value="0.02">Slow</option>
+                            <option value="0.06" selected>Normal</option>
+                            <option value="0.2">Fast</option>
+                        </select>
+                    </div>
                     <label>Shading
                         <select id="shading">
-                            <option value="normal">Normal map</option>
+                            <option value="normal">Lit</option>
                             <option value="flat">Flat</option>
                         </select>
                     </label>
-                    <label>Palette
-                        <select id="palette"></select>
+                    <label>Light direction
+                        <input id="light-angle" type="range" min="0" max="360" step="1">
                     </label>
+                    <label>Light strength
+                        <input id="light-strength" type="range" min="0" max="1" step="0.01">
+                    </label>
+                    <div class="row stop">
+                        <label for="interior">Inside the set</label>
+                        <input id="interior" type="color">
+                    </div>
+                    <button id="reset-colors" type="button">Reset colors</button>
+                </div>
+            </details>
+
+            <details id="settings">
+                <summary>Settings</summary>
+                <div class="section">
                     <div class="field">
                         <label for="iterations">Max iterations</label>
                         <div class="with-checkbox">

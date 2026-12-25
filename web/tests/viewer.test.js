@@ -75,7 +75,78 @@ for (const gpu of [false, true]) {
             await finished(page);
             await page.waitForTimeout(600);
             const shared = await viewer.open(new URL(page.url()).hash);
-            assert.deepEqual(await pixels(shared), await pixels(page));
+            // Comparing them with `deepEqual` runs out of memory where they differ
+            assert.ok(Buffer.from(await pixels(shared)).equals(await pixels(page)));
+        });
+
+        const setSlider = (page, id, value, type) => page.evaluate(([id, value, type]) => {
+            const slider = document.getElementById(id);
+            slider.value = value;
+            slider.dispatchEvent(new Event(type));
+        }, [id, value, type]);
+
+        test('previews colors as a fresh render shows them', async () => {
+            const page = await viewer.open('#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4');
+            await setSlider(page, 'light-angle', 200, 'input');
+            await setSlider(page, 'shift', 0.3, 'input');
+            const previewed = await pixels(page);
+            const fresh = await pixels(await viewer.open(
+                '#p=spirals&c=000764-ffffff_2500-ffaa00_9000&i=140028&l=0.4&a=200&o=0.3',
+            ));
+            const off = previewed.filter((value, i) => Math.abs(value - fresh[i]) > 2).length;
+            assert.ok(off < previewed.length / 1000, `${off} of ${previewed.length} channels differ`);
+            await setSlider(page, 'shift', 0.3, 'change');
+            assert.ok((await pixels(page)).every((value, i) => Math.abs(value - fresh[i]) <= 2));
+            assert.deepEqual(page.errors, []);
+        });
+
+        test('cycles colors, also in views moved to meanwhile', async () => {
+            const page = await viewer.open('#p=spirals&v=0.2');
+            const shift = () => page.inputValue('#shift').then(Number);
+            const cycles = async () => {
+                const from = await shift();
+                await page.waitForFunction((from) => Number(document.querySelector('#shift').value) !== from, from);
+            };
+            const first = await pixels(page);
+            await cycles();
+            assert.notDeepEqual(await pixels(page), first);
+            await page.keyboard.press('+');
+            await finished(page);
+            await cycles();
+            await page.evaluate(() => document.querySelector('#cycle').click());
+            await page.waitForTimeout(100);
+            const stopped = await shift();
+            await page.waitForTimeout(600);
+            assert.equal(await shift(), stopped);
+            assert.ok(!page.url().includes('&v='));
+            await assertDraws(page);
+        });
+
+        test('edits a palette', async () => {
+            const page = await viewer.open('#c=000000-ffffff&s=flat');
+            await page.setViewportSize({ width: 320, height: 420 });
+            await page.click('#toggle-panel');
+            await page.click('#colors summary');
+            const { x, y, width } = await page.locator('#gradient').boundingBox();
+            const palette = async () => {
+                await page.waitForTimeout(600);
+                return new URLSearchParams(new URL(page.url()).hash.slice(1)).get('c');
+            };
+            await page.mouse.click(x + width / 4, y + 5);
+            assert.match(await palette(), /^000000_0-(7f7f7f|808080)_25\d\d-ffffff_5000$/);
+            await page.fill('#stop-color', '#ff0000');
+            await page.mouse.move(x + width / 4, y + 5);
+            await page.mouse.down();
+            await page.mouse.move(x + width * 0.75, y + 5, { steps: 3 });
+            await page.mouse.up();
+            assert.match(await palette(), /^000000_0-ffffff_5000-ff0000_75\d\d$/);
+            await page.click('#remove-stop');
+            assert.equal(await palette(), '000000-ffffff');
+            assert.equal(await page.inputValue('#palette'), 'custom');
+            await page.click('#reset-colors');
+            assert.equal(await palette(), 'classic');
+            await finished(page);
+            await assertDraws(page);
         });
 
         test('updates the URL sparingly while scrolling', async () => {

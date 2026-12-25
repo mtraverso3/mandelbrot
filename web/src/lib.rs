@@ -3,8 +3,8 @@ mod gpu;
 mod supersample;
 
 use mandelbrot::{
-    ColorBands, Coordinate, Light, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit, RenderOptions,
-    Renderer, Shading, Viewport, parse_color,
+    ColorBands, Coordinate, Light, MAX_STOPS, MAX_ZOOM, PRESETS, Palette, ReferenceOrbit,
+    RenderOptions, Renderer, Shading, Viewport, parse_color,
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -66,6 +66,27 @@ impl Coloring {
             shift,
             ..default
         })
+    }
+
+    /// The uniforms of the shader in `painter.js`, in its order.
+    pub fn uniforms(self, band_scale: f64, band_phase: f64) -> Vec<f32> {
+        let colors = self.0.shader_colors(ColorBands {
+            scale: band_scale,
+            phase: band_phase,
+        });
+        let mut values = vec![
+            colors.inv_band_scale,
+            colors.band_cycle,
+            colors.band_phase,
+            colors.stops as f32,
+            colors.light[0],
+            colors.light[1],
+            colors.ambient_light,
+            colors.light_boost,
+        ];
+        values.extend(colors.interior);
+        values.extend(colors.palette.as_flattened());
+        values
     }
 }
 
@@ -317,6 +338,22 @@ pub fn palette_names() -> Vec<String> {
 pub fn normalize_palette(text: &str) -> Option<String> {
     let palette: Palette = text.parse().ok()?;
     Some(palette.to_string())
+}
+
+/// Each stop's position and color, `[at, 0xrrggbb, ...]`, or nothing if `text` is not a palette.
+#[wasm_bindgen(js_name = paletteStops)]
+pub fn palette_stops(text: &str) -> Option<Vec<u32>> {
+    let palette: Palette = text.parse().ok()?;
+    let flat = palette.stops().iter().flat_map(|stop| {
+        let [r, g, b] = stop.color;
+        [stop.at as u32, u32::from_be_bytes([0, r, g, b])]
+    });
+    Some(flat.collect())
+}
+
+#[wasm_bindgen(js_name = maxStops)]
+pub fn max_stops() -> usize {
+    MAX_STOPS
 }
 
 #[wasm_bindgen(js_name = presetNames)]

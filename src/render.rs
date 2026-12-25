@@ -663,14 +663,6 @@ impl Renderer {
     pub(crate) fn pixel_size(&self) -> f64 {
         self.frame.pixel_size
     }
-
-    pub(crate) fn drawn_bands(&self) -> ColorBands {
-        self.frame.drawn_bands
-    }
-
-    pub(crate) fn shader(&self) -> Shader {
-        self.frame.shader
-    }
 }
 
 fn zoom_band_scale(zoom: f64) -> f64 {

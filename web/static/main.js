@@ -1,6 +1,8 @@
 import init from './mandelbrot_web.js';
 import { createAutoZoom } from './autozoom.js';
+import { showShift } from './colorpanel.js';
 import { DEFAULT_COLORS } from './colors.js';
+import { createCycle } from './cycle.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
 import { createMotion } from './motion.js';
 import * as panel from './panel.js';
@@ -12,6 +14,8 @@ import { pixelSize, presetFor, rectIn, zoomAt } from './view.js';
 // Keyframes are rendered sharper than the screen where the GPU makes that cheap
 const GPU_KEYFRAME_SCALE = 1.5;
 const RESIZE_SETTLE_MS = 150;
+// Color positions in one cycle of a palette, as in color.rs
+const BANDS_PER_CYCLE = 16;
 
 const state = {
     view: null,
@@ -72,6 +76,19 @@ const motion = createMotion({
     onSettled: render,
 });
 
+const cycle = createCycle({
+    speed: () => state.colors.cycling,
+    advance: (cycles) => {
+        if (autoZoom.active || motion.active || !renderer.canRecolor()) return false;
+        const shift = wrap(state.colors.shift + cycles);
+        state.colors = { ...state.colors, shift };
+        showShift(shift);
+        return renderer.previewColors();
+    },
+});
+
+const wrap = (shift) => shift - Math.floor(shift);
+
 // The keyframe on screen becomes the render later zooms stretch
 function stopAutoZoom() {
     const frame = autoZoom.stop();
@@ -85,6 +102,7 @@ function toggleAutoZoom() {
         render();
     } else {
         motion.stop();
+        renderer.keepPreview();
         renderer.stop();
         autoZoom.start();
     }
@@ -107,11 +125,40 @@ function render() {
 
 // Shows the view in the chosen colors, rendering it again only if it has to
 function updateColors() {
-    if (autoZoom.active || !renderer.recolor()) render();
+    const show = state.colors.cycling ? renderer.previewColors : renderer.recolor;
+    if (autoZoom.active || !show()) render();
+}
+
+// Changes some of the colors, `live` if more changes follow right away
+function setColors(changes, live = false) {
+    state.colors = { ...state.colors, ...changes };
+    if (live) {
+        if (!autoZoom.active && !motion.active) renderer.previewColors();
+        return;
+    }
+    writeUrl(false);
+    updateColors();
+}
+
+// The color in the middle of the picture stays, and the others draw closer to it or move away
+function setDensity(density, live) {
+    const { density: from, shift } = state.colors;
+    const cycles = renderer.medianPosition() / BANDS_PER_CYCLE;
+    setColors({ density, shift: wrap(shift + (from - density) * cycles) }, live);
+    showShift(state.colors.shift);
+}
+
+function setCycling(cycling) {
+    state.colors = { ...state.colors, cycling };
+    writeUrl(false);
+    cycle.start();
+    // Smooths the picture it stopped at
+    if (!cycling && !autoZoom.active) renderer.recolor();
 }
 
 // Fits the canvas to the page and the chosen resolution
 function resizeCanvas() {
+    renderer.keepPreview();
     if (!screen.resize(panel.resolutionScale())) return false;
     panel.updateExportScales(canvas);
     return true;
@@ -125,6 +172,7 @@ function resize() {
 function showView(view) {
     stopAutoZoom();
     motion.stop();
+    renderer.keepPreview();
     const from = state.view;
     state.view = view;
     screen.reproject(from, view);
@@ -133,7 +181,10 @@ function showView(view) {
 // Moves to `view` as one of many moves in a row, which renders it in full once they stop
 function move(view, { push = false, glide = false } = {}) {
     stopAutoZoom();
-    if (!motion.active) renderer.stop();
+    if (!motion.active) {
+        renderer.keepPreview();
+        renderer.stop();
+    }
     const from = state.view;
     state.view = view;
     motion.move(from, view, glide);
@@ -160,8 +211,10 @@ window.addEventListener('popstate', () => {
     url.cancelUrlUpdate();
     stopAutoZoom();
     motion.stop();
+    renderer.keepPreview();
     const from = state.view;
     Object.assign(state, url.readHash());
+    cycle.start();
     screen.reproject(from, state.view);
     updateControls();
     render();
@@ -186,7 +239,8 @@ async function main() {
     history.replaceState(null, '', url.hash(state));
 
     panel.setupControls(state, {
-        writeUrl, goToPreset, zoomOut, render, updateColors, resize, toggleAutoZoom,
+        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom,
+        setColors, setDensity, setCycling,
         exportImage: renderer.exportImage,
     });
     setupResize();
@@ -200,6 +254,7 @@ async function main() {
     panel.updateExportScales(canvas);
     updateControls();
     render();
+    cycle.start();
 }
 
 main();
