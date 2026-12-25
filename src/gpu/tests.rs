@@ -637,3 +637,84 @@ fn recolored_escapes_match_a_fresh_render() {
         }
     }
 }
+
+#[test]
+fn painted_bands_match_the_ones_read_back() {
+    let gpu = gpu_renderer();
+    // As wide as the padding of a texture's rows asks for
+    let opts = RenderOptions {
+        width: 128,
+        height: 50,
+        max_iterations: 500,
+        ..RenderOptions::default()
+    };
+    let renderer = Renderer::unprobed_for_gpu(&preset("elephant-valley").unwrap(), &opts, None);
+    let variant = Variant::new(&renderer);
+    let chunking = Chunking {
+        band_pixels: 128 * 20,
+        ..CHUNKING
+    };
+    let mut expected = Vec::new();
+    let mut read = |_, rows: &[u8]| expected.extend_from_slice(rows);
+    let run = gpu.run(
+        &renderer,
+        variant,
+        chunking,
+        Output::Rgba,
+        &|| false,
+        &mut read,
+    );
+    assert!(pollster::block_on(run).unwrap());
+
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let painter = paint::Painter::new(&gpu.device, format);
+    let mut painted = Vec::new();
+    let paint = async |buffers: &Buffers, params: &Params| {
+        let size = wgpu::Extent3d {
+            width: params.width,
+            height: params.rows,
+            depth_or_array_layers: 1,
+        };
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        painter.paint(&gpu, buffers, &texture);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffers.targets.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(params.width * 4),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let bytes = (params.width * params.rows * 4) as u64;
+        gpu.read(&buffers.targets.readback, bytes, |rows| {
+            painted.extend_from_slice(rows)
+        })
+        .await
+    };
+    let run = gpu.run_bands(
+        &renderer,
+        variant,
+        chunking,
+        Output::Drawn,
+        &|| false,
+        paint,
+    );
+    assert!(pollster::block_on(run).unwrap());
+    assert!(painted == expected);
+}

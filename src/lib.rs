@@ -10,6 +10,8 @@ mod resample;
 
 pub use color::Palette;
 pub use coordinate::{Coordinate, ParseCoordinateError};
+#[cfg(all(feature = "gpu", target_arch = "wasm32"))]
+pub use gpu::GpuCanvas;
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuError, GpuRenderer};
 pub use perturbation::ReferenceOrbit;

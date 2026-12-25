@@ -1,6 +1,8 @@
 //! Renders on the GPU with f32 perturbation around a reference orbit computed on the CPU.
 
 mod buffers;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod paint;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +13,8 @@ use crate::render::{
     Viewport,
 };
 use buffers::{Buffers, Needs, Params, Sample};
+#[cfg(target_arch = "wasm32")]
+pub use paint::GpuCanvas;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -53,6 +57,10 @@ pub enum GpuError {
     /// The view's tables need this many bytes in one buffer, more than the GPU allows.
     TooLarge(u64),
     OutOfMemory,
+    #[cfg(target_arch = "wasm32")]
+    Canvas(wgpu::CreateSurfaceError),
+    #[cfg(target_arch = "wasm32")]
+    CanvasLost,
 }
 
 impl fmt::Display for GpuError {
@@ -64,6 +72,10 @@ impl fmt::Display for GpuError {
             Self::Readback(e) => write!(f, "could not read the GPU render back: {e}"),
             Self::TooLarge(size) => write!(f, "the view needs a GPU buffer of {size} bytes"),
             Self::OutOfMemory => f.write_str("the GPU ran out of memory"),
+            #[cfg(target_arch = "wasm32")]
+            Self::Canvas(e) => write!(f, "the GPU cannot draw to a canvas: {e}"),
+            #[cfg(target_arch = "wasm32")]
+            Self::CanvasLost => f.write_str("the GPU lost its canvas"),
         }
     }
 }
@@ -108,6 +120,9 @@ impl Variant {
 #[derive(Clone, Copy, PartialEq)]
 enum Output {
     Rgba,
+    /// Colors that stay on the GPU to be drawn from there
+    #[cfg(any(test, target_arch = "wasm32"))]
+    Drawn,
     /// All of the band's colors, then all of its packed escapes
     RgbaAndEscapes,
     /// Raw escapes, for probing and for comparing against exact iteration in tests
@@ -127,6 +142,8 @@ impl Output {
     fn size(self) -> usize {
         match self {
             Self::Samples => size_of::<Sample>(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            Self::Drawn => 0,
             _ => self.colored_size(),
         }
     }
@@ -461,6 +478,38 @@ impl GpuRenderer {
         .await
     }
 
+    /// Lets [`GpuRenderer::draw_rows`] draw to `canvas`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn canvas(&self, canvas: wgpu::web_sys::OffscreenCanvas) -> Result<GpuCanvas, GpuError> {
+        GpuCanvas::new(self, canvas)
+    }
+
+    /// Like [`GpuRenderer::render_rows`], but draws each band to `canvas`, resized to fit it,
+    /// instead of reading it back. `on_drawn` is given its first row and has to take the
+    /// picture off the canvas.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn draw_rows(
+        &self,
+        renderer: &Renderer,
+        canvas: &GpuCanvas,
+        cancelled: impl Fn() -> bool,
+        mut on_drawn: impl FnMut(u32),
+    ) -> Result<bool, GpuError> {
+        self.run_bands(
+            renderer,
+            Variant::new(renderer),
+            CHUNKING,
+            Output::Drawn,
+            &cancelled,
+            async |buffers, params| {
+                canvas.paint(self, buffers, (params.width, params.rows))?;
+                on_drawn(params.first_row);
+                Ok(())
+            },
+        )
+        .await
+    }
+
     /// Renders arbitrary points, in pixels from the image's top left, a band at a time.
     pub async fn render_points(
         &self,
@@ -497,18 +546,15 @@ impl GpuRenderer {
             self.queue
                 .write_buffer(&buffers.targets.points, 0, bytemuck::cast_slice(&band));
             let finished = self
-                .band(
-                    iterate,
-                    &buffers,
-                    params,
-                    Output::Rgba,
-                    &cancelled,
-                    |bytes| on_points(start, &bytes[..count * 4]),
-                )
+                .band(iterate, &buffers, params, Output::Rgba, &cancelled)
                 .await?;
             if !finished {
                 break false;
             }
+            self.read(&buffers.targets.readback, count as u64 * 4, |bytes| {
+                on_points(start, bytes)
+            })
+            .await?;
             start += count;
         };
         self.keep(Some(buffers));
@@ -523,6 +569,33 @@ impl GpuRenderer {
         output: Output,
         cancelled: &dyn Fn() -> bool,
         on_rows: &mut dyn FnMut(u32, &[u8]),
+    ) -> Result<bool, GpuError> {
+        self.run_bands(
+            renderer,
+            variant,
+            chunking,
+            output,
+            cancelled,
+            async |buffers, params| {
+                let size = (params.rows * params.width) as u64 * output.size() as u64;
+                self.read(&buffers.targets.readback, size, |bytes| {
+                    on_rows(params.first_row, bytes)
+                })
+                .await
+            },
+        )
+        .await
+    }
+
+    /// Passes each band to `on_band` while its output is still in the buffers.
+    async fn run_bands(
+        &self,
+        renderer: &Renderer,
+        variant: Variant,
+        chunking: Chunking,
+        output: Output,
+        cancelled: &dyn Fn() -> bool,
+        mut on_band: impl AsyncFnMut(&Buffers, &Params) -> Result<(), GpuError>,
     ) -> Result<bool, GpuError> {
         let opts = renderer.options();
         let (width, height) = (opts.width as usize, opts.height as usize);
@@ -539,13 +612,12 @@ impl GpuRenderer {
             params.first_row = first_row as u32;
             params.rows = band_rows.min(height - first_row) as u32;
             finished = self
-                .band(iterate, &buffers, params, output, cancelled, |bytes| {
-                    on_rows(first_row as u32, bytes)
-                })
+                .band(iterate, &buffers, params, output, cancelled)
                 .await?;
             if !finished {
                 break;
             }
+            on_band(&buffers, &params).await?;
         }
         self.keep(Some(buffers));
         Ok(finished)
@@ -590,6 +662,8 @@ impl GpuRenderer {
         Ok((self.iterate_pipeline(variant), buffers, params))
     }
 
+    /// Runs a band until none of its pixels are left unfinished, returning false if `cancelled`
+    /// returned true first.
     async fn band(
         &self,
         iterate: &wgpu::ComputePipeline,
@@ -597,7 +671,6 @@ impl GpuRenderer {
         mut params: Params,
         output: Output,
         cancelled: &dyn Fn() -> bool,
-        on_output: impl FnOnce(&[u8]),
     ) -> Result<bool, GpuError> {
         params.first_slice = 1;
         loop {
@@ -605,14 +678,10 @@ impl GpuRenderer {
                 return Ok(false);
             }
             if self.slice(iterate, buffers, &params, output).await? == 0 {
-                break;
+                return Ok(true);
             }
             params.first_slice = 0;
         }
-        let size = (params.rows * params.width) as u64 * output.size() as u64;
-        self.read(&buffers.targets.readback, size, on_output)
-            .await?;
-        Ok(true)
     }
 
     /// Runs up to `slice_steps` steps on every unfinished pixel of the band, returning how
@@ -655,7 +724,9 @@ impl GpuRenderer {
             0,
             4,
         );
-        encoder.copy_buffer_to_buffer(source, 0, &buffers.targets.readback, 0, size);
+        if size > 0 {
+            encoder.copy_buffer_to_buffer(source, 0, &buffers.targets.readback, 0, size);
+        }
         self.queue.submit([encoder.finish()]);
         self.read(&buffers.targets.unfinished_readback, 4, |bytes| {
             bytemuck::pod_read_unaligned(bytes)

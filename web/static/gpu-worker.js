@@ -11,10 +11,63 @@ const ready = (async () => {
     try {
         viewer = await GpuViewer.create();
         self.postMessage({ kind: 'ready', adapter: viewer.adapterName });
+        openCanvas();
     } catch (error) {
         self.postMessage({ kind: 'unavailable', reason: error.message ?? String(error) });
     }
 })();
+
+// Passes that need no more than their picture are drawn to this canvas, which saves reading them
+// back from the GPU. Null where the browser cannot do that.
+let canvas = null;
+
+async function openCanvas() {
+    try {
+        if (!await canvasWorks()) return;
+        const opened = new OffscreenCanvas(1, 1);
+        viewer.drawTo(opened);
+        canvas = opened;
+    } catch (error) {
+        console.warn(`Reading every frame back from the GPU: ${error.message ?? error}`);
+    }
+}
+
+// Some setups lose the device over drawing to a canvas, or leave the canvas blank, so this tries
+// it on a device of its own
+async function canvasWorks() {
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    const device = await adapter.requestDevice();
+    const trial = new OffscreenCanvas(1, 1);
+    const context = trial.getContext('webgpu');
+    context.configure({ device, format: 'rgba8unorm', alphaMode: 'premultiplied' });
+    const encoder = device.createCommandEncoder();
+    const view = context.getCurrentTexture().createView();
+    const clearValue = [1, 1, 1, 1];
+    encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue }] }).end();
+    device.queue.submit([encoder.finish()]);
+    const copy = new OffscreenCanvas(1, 1).getContext('2d');
+    copy.drawImage(trial.transferToImageBitmap(), 0, 0);
+    const drawn = copy.getImageData(0, 0, 1, 1).data.every((channel) => channel === 255);
+    device.destroy();
+    return drawn;
+}
+
+// Draws a pass on the canvas and passes it on as bitmaps, resolving to whether it finished
+function draw({ generation, view, iterations, normal, palette }, { pass, width, height }, bands) {
+    return viewer.draw(
+        view.x, view.y, view.zoom,
+        width, height, iterations, normal, palette,
+        bands[0], bands[1],
+        (firstRow) => {
+            const bitmap = canvas.transferToImageBitmap();
+            const band = {
+                kind: 'band', generation, pass, bitmap, width,
+                firstColumn: 0, columnCount: width, firstRow, rowCount: bitmap.height, bands,
+            };
+            self.postMessage(band, [bitmap]);
+        },
+    );
+}
 
 let latest = null;
 let releaseTimer = null;
@@ -59,6 +112,11 @@ self.onmessage = async ({ data: job }) => {
         if (shifts) self.postMessage({ kind: 'shift', generation });
         const whole = ({ width, height }) => [{ left: 0, top: 0, width, height }];
         for (const { pass, width, height } of job.passes) {
+            if (canvas && (pass === 'preview' || pass === 'keyframe')) {
+                if (latest !== job) return;
+                if (!await draw(job, { pass, width, height }, used)) return;
+                continue;
+            }
             for (const part of shifts ? job.shiftParts : whole({ width, height })) {
                 // Starting a pass would cancel a newer job
                 if (latest !== job) return;
