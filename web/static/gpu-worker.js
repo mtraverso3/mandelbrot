@@ -1,4 +1,5 @@
 import { canKeepBands } from './bands.js';
+import { toColoring } from './colors.js';
 import init, { GpuViewer } from './mandelbrot_web.js';
 
 // Renders in quick succession share buffers, which are too large to hold on to for longer
@@ -53,10 +54,10 @@ async function canvasWorks() {
 }
 
 // Draws a pass on the canvas and passes it on as bitmaps, resolving to whether it finished
-function draw({ generation, view, iterations, normal, palette }, { pass, width, height }, bands) {
+function draw({ generation, view, iterations, colors }, { pass, width, height }, bands) {
     return viewer.draw(
         view.x, view.y, view.zoom,
-        width, height, iterations, normal, palette,
+        width, height, iterations, toColoring(colors),
         bands[0], bands[1],
         (firstRow) => {
             const bitmap = canvas.transferToImageBitmap();
@@ -82,7 +83,7 @@ self.onmessage = async ({ data: job }) => {
         releaseTimer = setTimeout(() => viewer.release(), RELEASE_AFTER_MS);
         return;
     }
-    const { generation, view, iterations, normal, palette, bands } = job;
+    const { generation, view, iterations, colors, bands } = job;
     try {
         if (job.kind === 'iterations') {
             const limit = await viewer.autoIterations(view.x, view.y, view.zoom, job.width, job.height);
@@ -92,7 +93,7 @@ self.onmessage = async ({ data: job }) => {
         if (job.kind === 'refine') {
             await viewer.refine(
                 view.x, view.y, view.zoom,
-                job.width, job.height, job.samples, iterations, normal, palette,
+                job.width, job.height, job.samples, iterations, toColoring(colors),
                 bands[0], bands[1],
                 job.pixels, job.round,
                 (first, pixels) => self.postMessage({ kind: 'pixels', generation, first, pixels }, [pixels.buffer]),
@@ -122,7 +123,7 @@ self.onmessage = async ({ data: job }) => {
                 if (latest !== job) return;
                 const finished = await viewer.render(
                     view.x, view.y, view.zoom,
-                    width, height, iterations, normal, palette,
+                    width, height, iterations, toColoring(colors),
                     used[0], used[1],
                     [part.left, part.top, part.width, part.height],
                     pass === 'full',

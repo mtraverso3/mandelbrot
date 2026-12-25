@@ -4,8 +4,7 @@
 //! A pixel takes 64 bits: its smooth iteration count as 24.24 bit fixed point, then 16 bits for
 //! the direction of its normal. The GPU's color pass packs them the same way.
 
-use crate::color::{self, Palette};
-use crate::render::{ColorBands, Shading, light_direction};
+use crate::render::{ColorBands, RenderOptions, Shading};
 
 /// The low word holds the count's lowest 16 bits and the direction, the high word the rest.
 pub type PackedEscape = [u32; 2];
@@ -50,35 +49,31 @@ fn unpack_direction(packed: u16) -> (f64, f64) {
     (x * scale, y * scale)
 }
 
-/// Colors packed escapes as RGBA. [`Shading::Normal`] needs escapes that were rendered with it,
-/// as flat renders do not track the normals.
-pub fn recolor(
-    escapes: &[PackedEscape],
-    bands: ColorBands,
-    palette: Palette,
-    shading: Shading,
-) -> Vec<u8> {
-    match shading {
-        Shading::Flat => recolor_shaded::<false>(escapes, bands, palette),
-        Shading::Normal => recolor_shaded::<true>(escapes, bands, palette),
+/// Colors packed escapes of a render in `bands` as RGBA, the way `opts` say. [`Shading::Normal`]
+/// needs escapes that were rendered with it, as flat renders do not track the normals.
+pub fn recolor(escapes: &[PackedEscape], bands: ColorBands, opts: &RenderOptions) -> Vec<u8> {
+    match opts.shading {
+        Shading::Flat => recolor_shaded::<false>(escapes, bands, opts),
+        Shading::Normal => recolor_shaded::<true>(escapes, bands, opts),
     }
 }
 
 fn recolor_shaded<const NORMAL: bool>(
     escapes: &[PackedEscape],
     bands: ColorBands,
-    palette: Palette,
+    opts: &RenderOptions,
 ) -> Vec<u8> {
-    let light = light_direction();
+    let bands = opts.drawn_bands(bands);
+    let shader = opts.light.shader();
     let mut rgba = vec![255; escapes.len() * 4];
     let (pixels, _) = rgba.as_chunks_mut::<4>();
     for (pixel, &escape) in pixels.iter_mut().zip(escapes) {
-        let mut rgb = color::INTERIOR;
+        let mut rgb = opts.interior;
         if escape != PACKED_INTERIOR {
             let (smooth_iterations, normal) = unpack(escape);
-            rgb = palette.color(bands.position(smooth_iterations));
+            rgb = opts.palette.color(bands.position(smooth_iterations));
             if NORMAL {
-                rgb = color::shade(rgb, normal, light);
+                rgb = shader.shade(rgb, normal);
             }
         }
         pixel[..3].copy_from_slice(&rgb.0);
@@ -89,7 +84,8 @@ fn recolor_shaded<const NORMAL: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RenderOptions, Renderer, Viewport, preset};
+    use crate::render::colorings;
+    use crate::{Renderer, Viewport, preset};
 
     #[test]
     fn packing_keeps_counts_precise_up_to_ten_million() {
@@ -141,23 +137,18 @@ mod tests {
             renderer.render_escapes(0, &mut escapes[..61 * 25]);
             renderer.render_escapes(25, &mut escapes[61 * 25..]);
 
-            for palette in Palette::ALL {
-                for shading in [Shading::Flat, Shading::Normal] {
-                    let opts = RenderOptions {
-                        palette,
-                        shading,
-                        ..opts
-                    };
-                    let fresh = Renderer::reusing(&view, &opts, Some(&renderer)).render();
-                    let recolored = recolor(&escapes, renderer.color_bands(), palette, shading);
-                    for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
-                        let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
-                        assert!(
-                            close && b[3] == 255,
-                            "pixel {i} at zoom {:e}, {palette:?}, {shading:?}: {a:?}, {b:?}",
-                            view.zoom
-                        );
-                    }
+            for opts in colorings(opts) {
+                let fresh = Renderer::reusing(&view, &opts, Some(&renderer)).render();
+                let recolored = recolor(&escapes, renderer.color_bands(), &opts);
+                for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
+                    let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
+                    assert!(
+                        close && b[3] == 255,
+                        "pixel {i} at zoom {:e}, {}, {:?}: {a:?}, {b:?}",
+                        view.zoom,
+                        opts.palette,
+                        opts.shading
+                    );
                 }
             }
         }

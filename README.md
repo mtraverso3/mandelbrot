@@ -15,7 +15,8 @@ Interactive web explorer at: https://mandelbrot.mtraverso.net/
 - Preset locations or custom coordinates
 - Deep zoom down to 10²⁵⁰, using perturbation theory past the limits of 64-bit floats
 - Automatic iteration limits, normal-map or flat shading, and optional antialiasing
-- Color palettes: classic, fire, ocean, mono and sunset
+- Color palettes: classic, fire, ocean, mono and sunset, or your own gradients, with adjustable
+  color density, light and interior color
 - GPU rendering with [wgpu](https://wgpu.rs), natively and through WebGPU in the browser
 
 ## Installation
@@ -40,6 +41,9 @@ mandelbrot custom -x -1.24949889563508492587065068503213228909045011806661 \
 
 # In another palette
 mandelbrot --palette sunset preset -l spirals
+
+# In your own colors, with positions from 0 to 9999 where they should not be spread evenly
+mandelbrot --palette 000764-ffffff_2500-ffaa00_9000 --interior 140028 preset -l spirals
 
 # On the GPU
 mandelbrot --gpu preset -l spirals

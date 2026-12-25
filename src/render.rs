@@ -1,5 +1,5 @@
 use crate::Coordinate;
-use crate::color::{self, INTERIOR, Palette};
+use crate::color::{self, CYCLE, Light, Palette, Shader};
 use crate::perturbation::{Contraction, ReferenceOrbit};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use image::{Rgb, RgbImage};
@@ -54,13 +54,30 @@ pub enum Shading {
     Normal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderOptions {
     pub width: u32,
     pub height: u32,
     pub max_iterations: usize,
     pub shading: Shading,
     pub palette: Palette,
+    /// The color of points that never escape.
+    pub interior: Rgb<u8>,
+    pub light: Light,
+    /// How many times as fast the colors change from point to point as the bands say.
+    pub density: f64,
+    /// How far the colors are moved along the palette, in cycles.
+    pub shift: f64,
+}
+
+impl RenderOptions {
+    /// The bands to draw a view with whose bands are `bands`.
+    pub(crate) fn drawn_bands(&self, bands: ColorBands) -> ColorBands {
+        ColorBands {
+            scale: bands.scale / self.density,
+            phase: bands.phase * self.density + self.shift * CYCLE,
+        }
+    }
 }
 
 impl Default for RenderOptions {
@@ -70,7 +87,11 @@ impl Default for RenderOptions {
             height: 3280,
             max_iterations: 1500,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            palette: Palette::CLASSIC,
+            interior: color::WHITE,
+            light: Light::default(),
+            density: 1.0,
+            shift: 0.0,
         }
     }
 }
@@ -88,7 +109,6 @@ pub const MAX_AUTO_ITERATIONS: usize = 400_000;
 const UNDECIDED_FRACTION: f64 = 0.01;
 pub(crate) const CYCLE_CHECK_START: usize = 16;
 pub(crate) const BASE_VIEW_WIDTH: f64 = 3.0;
-const LIGHT_ANGLE_DEGREES: f64 = 45.0;
 
 /// How smooth iteration counts map onto the palette: an escape's position in it is its count
 /// divided by `scale`, plus `phase`.
@@ -102,11 +122,6 @@ impl ColorBands {
     pub(crate) fn position(self, smooth_iterations: f64) -> f64 {
         smooth_iterations / self.scale + self.phase
     }
-}
-
-pub(crate) fn light_direction() -> (f64, f64) {
-    let angle = LIGHT_ANGLE_DEGREES.to_radians();
-    (angle.cos(), angle.sin())
 }
 
 /// What a coarse grid of a view's points tells about it.
@@ -369,6 +384,7 @@ impl Renderer {
 
     fn set_bands(&mut self, bands: ColorBands) {
         self.frame.bands = bands;
+        self.frame.drawn_bands = self.opts.drawn_bands(bands);
     }
 
     /// The next limit to try when choosing one, unless the probe settled for this one.
@@ -648,8 +664,12 @@ impl Renderer {
         self.frame.pixel_size
     }
 
-    pub(crate) fn light(&self) -> (f64, f64) {
-        self.frame.light
+    pub(crate) fn drawn_bands(&self) -> ColorBands {
+        self.frame.drawn_bands
+    }
+
+    pub(crate) fn shader(&self) -> Shader {
+        self.frame.shader
     }
 }
 
@@ -666,24 +686,29 @@ struct Frame {
     center_y: f64,
     pixel_size: f64,
     bands: ColorBands,
-    light: (f64, f64),
+    drawn_bands: ColorBands,
     palette: Palette,
+    interior: Rgb<u8>,
+    shader: Shader,
 }
 
 impl Frame {
     fn new(view: &Viewport, opts: &RenderOptions) -> Self {
+        let bands = ColorBands {
+            scale: zoom_band_scale(view.zoom),
+            phase: 0.0,
+        };
         Self {
             left: opts.width as f64 / 2.0,
             top: opts.height as f64 / 2.0,
             center_x: view.center_x.to_f64(),
             center_y: view.center_y.to_f64(),
             pixel_size: BASE_VIEW_WIDTH / view.zoom / opts.width as f64,
-            bands: ColorBands {
-                scale: zoom_band_scale(view.zoom),
-                phase: 0.0,
-            },
-            light: light_direction(),
+            bands,
+            drawn_bands: opts.drawn_bands(bands),
             palette: opts.palette,
+            interior: opts.interior,
+            shader: opts.light.shader(),
         }
     }
 
@@ -723,20 +748,20 @@ impl Frame {
 
     fn color<const NORMAL: bool>(&self, escape: Option<&Escape>) -> Rgb<u8> {
         let Some(escape) = escape else {
-            return INTERIOR;
+            return self.interior;
         };
         let base = self
             .palette
             .color(self.smooth_position(escape.smooth_iterations()));
         if NORMAL {
-            color::shade(base, escape.normal(), self.light)
+            self.shader.shade(base, escape.normal())
         } else {
             base
         }
     }
 
     fn smooth_position(&self, smooth_iterations: f64) -> f64 {
-        self.bands.position(smooth_iterations)
+        self.drawn_bands.position(smooth_iterations)
     }
 }
 
@@ -933,6 +958,30 @@ pub(crate) fn in_main_cardioid_or_bulb(cr: f64, ci: f64) -> bool {
     in_cardioid || in_period2_bulb
 }
 
+/// `opts` in every built-in palette and in colors with nothing left at its default, flat and shaded.
+#[cfg(test)]
+pub(crate) fn colorings(opts: RenderOptions) -> Vec<RenderOptions> {
+    let adjusted = RenderOptions {
+        palette: "000764_300-ffffff_2500-ffaa00_9000".parse().unwrap(),
+        interior: Rgb([20, 0, 40]),
+        light: Light {
+            angle: 200.0,
+            strength: 0.4,
+        },
+        density: 2.5,
+        shift: 0.3,
+        ..opts
+    };
+    let built_in = Palette::BUILT_IN.map(|(_, palette)| RenderOptions { palette, ..opts });
+    built_in
+        .into_iter()
+        .chain([adjusted])
+        .flat_map(|opts| {
+            [Shading::Flat, Shading::Normal].map(|shading| RenderOptions { shading, ..opts })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,7 +1004,7 @@ mod tests {
             height,
             max_iterations: 500,
             shading: Shading::Flat,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let frame = Frame::new(&view, &opts);
         for y in 0..height as usize {
@@ -1007,7 +1056,7 @@ mod tests {
             height: 9,
             max_iterations: 50,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let img = render(&Viewport::from_f64(-0.75, 0.0, 1.0), &opts);
         assert_eq!(img.dimensions(), (21, 9));
@@ -1023,24 +1072,25 @@ mod tests {
                 max_iterations: 400,
                 shading: Shading::Flat,
                 palette,
+                ..RenderOptions::default()
             };
             render(&view, &opts)
         };
-        let classic = render_with(Palette::Classic);
-        for palette in Palette::ALL {
+        let classic = render_with(Palette::CLASSIC);
+        for (name, palette) in Palette::BUILT_IN {
             let img = render_with(palette);
             let mut escaped = 0;
             for (pixel, classic) in img.pixels().zip(classic.pixels()) {
-                assert_eq!(*pixel == INTERIOR, *classic == INTERIOR, "{palette:?}");
-                if *classic != INTERIOR {
+                assert_eq!(*pixel == color::WHITE, *classic == color::WHITE, "{name}");
+                if *classic != color::WHITE {
                     escaped += 1;
                     let [r, g, b] = pixel.0;
-                    assert!(palette != Palette::Mono || (r == g && g == b), "{pixel:?}");
+                    assert!(palette != Palette::MONO || (r == g && g == b), "{pixel:?}");
                 }
             }
             assert!(escaped > 0);
-            if palette != Palette::Classic {
-                assert_ne!(img, classic, "{palette:?}");
+            if palette != Palette::CLASSIC {
+                assert_ne!(img, classic, "{name}");
             }
         }
     }
@@ -1053,7 +1103,7 @@ mod tests {
             height: 23,
             max_iterations: 400,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let full = render(&view, &opts);
         let row_len = opts.width as usize * 3;
@@ -1231,7 +1281,7 @@ mod tests {
             height: 48,
             max_iterations: 400,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let first = Renderer::new(&view, &opts);
         let closer = view.zoom_at(0.0, 0.0, 1.2);
@@ -1255,7 +1305,7 @@ mod tests {
             height: 600,
             max_iterations: 500,
             shading: Shading::Normal,
-            palette: Palette::Classic,
+            ..RenderOptions::default()
         };
         let preview = RenderOptions {
             width: 200,

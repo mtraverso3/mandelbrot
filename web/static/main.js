@@ -1,5 +1,6 @@
 import init from './mandelbrot_web.js';
 import { createAutoZoom } from './autozoom.js';
+import { DEFAULT_COLORS } from './colors.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
 import { createMotion } from './motion.js';
 import * as panel from './panel.js';
@@ -17,8 +18,8 @@ const state = {
     preset: 'mandelbrot',
     iterations: url.DEFAULT_ITERATIONS,
     autoIterations: true,
-    shading: 'normal',
-    palette: 'classic',
+    // See `DEFAULT_COLORS`
+    colors: DEFAULT_COLORS,
     backend: 'gpu',
     // [scale, phase] of the colors on screen, which the next render carries on from so points
     // keep their colors while zooming; null to choose them afresh
@@ -32,6 +33,8 @@ const renderer = createRenderer(state, screen, {
     refineIdle: panel.refinesIdle,
     onProgress: panel.updateStatus,
     onChange: updateControls,
+    // Links hold the colors the render chose
+    onRendered: () => url.writeUrl(state, false),
     onError: panel.showError,
     resume: render,
 });
@@ -102,7 +105,7 @@ function render() {
     renderer.render();
 }
 
-// Shows the view in the chosen palette and shading, rendering it again only if it has to
+// Shows the view in the chosen colors, rendering it again only if it has to
 function updateColors() {
     if (autoZoom.active || !renderer.recolor()) render();
 }

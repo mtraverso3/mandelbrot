@@ -60,6 +60,24 @@ for (const gpu of [false, true]) {
             await assertDraws(page);
         });
 
+        test('draws the colors of a link', async () => {
+            const colors = '#s=flat&c=102030&i=ff0080';
+            const { colors: count } = describe(await pixels(await viewer.open(colors)));
+            assert.equal(count, 2);
+            const lit = await viewer.open('#p=spirals&c=000764-ffffff_2500-ffaa00_9000&a=200&l=0.4&d=2.5&o=0.3');
+            await assertDraws(lit);
+        });
+
+        test('shares the exact picture by link', async () => {
+            const page = await viewer.open('#p=spirals');
+            await page.keyboard.press('-');
+            await page.waitForFunction(() => !/ s on /.test(document.querySelector('#status').textContent));
+            await finished(page);
+            await page.waitForTimeout(600);
+            const shared = await viewer.open(new URL(page.url()).hash);
+            assert.deepEqual(await pixels(shared), await pixels(page));
+        });
+
         test('updates the URL sparingly while scrolling', async () => {
             const page = await viewer.open('');
             const updates = await page.evaluate(async () => {
@@ -186,6 +204,7 @@ for (const gpu of [false, true]) {
         test('draws the same picture straight from the GPU', { skip: !gpu }, async () => {
             const page = await viewer.open();
             const [drawn, read] = await page.evaluate(async () => {
+                const { DEFAULT_COLORS } = await import('./colors.js');
                 const worker = new Worker('gpu-worker.js', { type: 'module' });
                 const next = () => new Promise((resolve) => {
                     worker.onmessage = ({ data }) => resolve(data);
@@ -194,8 +213,8 @@ for (const gpu of [false, true]) {
                 const render = (pass) => {
                     const view = { x: '-0.75', y: '0', zoom: 1 };
                     const passes = [{ pass, width: 240, height: 160 }];
-                    const colors = { normal: false, palette: 'classic', bands: null };
-                    worker.postMessage({ generation: 1, view, iterations: 1000, ...colors, passes });
+                    const colors = { ...DEFAULT_COLORS, shading: 'flat' };
+                    worker.postMessage({ generation: 1, view, iterations: 1000, colors, bands: null, passes });
                     return next();
                 };
                 const { pixels } = await render('export');

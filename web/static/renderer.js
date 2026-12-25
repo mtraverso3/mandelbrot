@@ -1,4 +1,5 @@
 import { canKeepBands } from './bands.js';
+import { toColoring } from './colors.js';
 import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { formatZoom, pixelSize, shorten } from './view.js';
 
@@ -34,8 +35,8 @@ function toSrgb(v) {
  * `host` connects it to the page: `antialias()`, the points per side of a pixel or 'auto',
  * `refineIdle()`, whether to keep smoothing a still view, `onProgress(progress)`, given
  * null or `{ choosing, exporting, keyframe, smoothing, refining, onGpu, percent, elapsed }`,
- * `onChange()` when the iterations or `devices()` changed, `onError(message)`, and `resume()`,
- * called after an export that cut a render short.
+ * `onChange()` when the iterations or `devices()` changed, `onRendered()` once the view is drawn,
+ * `onError(message)`, and `resume()`, called after an export that cut a render short.
  */
 export function createRenderer(state, screen, host) {
     const { canvas, context: ctx } = screen;
@@ -50,7 +51,7 @@ export function createRenderer(state, screen, host) {
     // The view iterations were last chosen for, and the limit
     let chosen = null;
     let lastRenderSeconds = 0;
-    // The last finished render, `{ job, bands, normals, iterations, samples, smoothed, frame }`.
+    // The last finished render, `{ job, bands, normals, colors, iterations, samples, smoothed, frame }`.
     // Its `job.escapes` hold what every pixel escaped with, to color it again without iterating
     // and to keep what stays in view after a pan. `normals` is whether that includes the
     // directions shading needs, `smoothed` whether `frame`, its picture, is.
@@ -184,8 +185,7 @@ export function createRenderer(state, screen, host) {
                 width,
                 height,
                 iterations: state.iterations,
-                normal: state.shading === 'normal',
-                palette: state.palette,
+                colors: state.colors,
                 bands: setup.bands,
                 firstColumn: part.left,
                 columnCount: part.width,
@@ -265,8 +265,8 @@ export function createRenderer(state, screen, host) {
             && last.job.width === width && last.job.height === height
             && last.job.onGpu === usesGpu()
             && last.iterations === state.iterations
-            && last.normals === (state.shading === 'normal')
-            && last.palette === state.palette
+            && last.normals === (state.colors.shading === 'normal')
+            && last.colors === state.colors
             && last.samples === antialiasSamples();
         if (!same) return null;
         const pixel = pixelSize(view, canvas);
@@ -319,10 +319,10 @@ export function createRenderer(state, screen, host) {
             && (job === last.job || job?.elapsed !== undefined)
             && last.job.view === state.view
             && last.job.width === canvas.width && last.job.height === canvas.height
-            && (last.normals || state.shading !== 'normal');
+            && (last.normals || state.colors.shading !== 'normal');
     }
 
-    // Shows the finished render in the chosen palette and shading, returning false if the view has
+    // Shows the finished render in the chosen colors, returning false if the view has
     // to be rendered again for that
     function recolor() {
         if (!canRecolor()) return false;
@@ -334,7 +334,7 @@ export function createRenderer(state, screen, host) {
         last = {
             ...last,
             job,
-            palette: state.palette,
+            colors: state.colors,
             samples: antialiasSamples(),
             smoothed: false,
             frame: screen.keep(view, bands),
@@ -345,7 +345,7 @@ export function createRenderer(state, screen, host) {
     }
 
     function colored(escapes, bands, width) {
-        const pixels = recolorEscapes(escapes, state.shading === 'normal', state.palette, bands[0], bands[1]);
+        const pixels = recolorEscapes(escapes, toColoring(state.colors), bands[0], bands[1]);
         return new ImageData(new Uint8ClampedArray(pixels.buffer), width);
     }
 
@@ -402,8 +402,7 @@ export function createRenderer(state, screen, host) {
                 generation,
                 view: job.view,
                 iterations: state.iterations,
-                normal: state.shading === 'normal',
-                palette: state.palette,
+                colors: state.colors,
                 bands: job.bands,
                 passes: job.passes,
                 shiftParts: job.shift?.parts,
@@ -472,8 +471,8 @@ export function createRenderer(state, screen, host) {
                 last = {
                     job,
                     bands,
-                    normals: state.shading === 'normal',
-                    palette: state.palette,
+                    normals: state.colors.shading === 'normal',
+                    colors: state.colors,
                     iterations: state.iterations,
                     samples: antialiasSamples(),
                     smoothed: false,
@@ -483,6 +482,7 @@ export function createRenderer(state, screen, host) {
                 job.fullBands = [];
             }
             if (pass === 'full' || pass === 'keyframe') state.bands = bands;
+            if (pass === 'full') host.onRendered();
             smooth(pass, bands);
             // Or every render would hold on to all those before it
             job.shift = null;
@@ -556,8 +556,7 @@ export function createRenderer(state, screen, host) {
             height: job.height,
             samples,
             iterations: state.iterations,
-            normal: state.shading === 'normal',
-            palette: state.palette,
+            colors: state.colors,
             bands,
             round,
         };

@@ -1,3 +1,4 @@
+import { toColoring } from './colors.js';
 import init, { lastOrbit, recolor, renderEscapes, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
 
 const ready = init();
@@ -9,7 +10,7 @@ self.onunhandledrejection = ({ reason }) => {
 
 self.onmessage = async ({ data: task }) => {
     await ready;
-    const { view, width, height, iterations, normal, palette, bands } = task;
+    const { view, width, height, iterations, colors, bands } = task;
     if (task.kind === 'setup') {
         const [chosen, ...used] = setUp(
             view.x, view.y, view.zoom, width, height, iterations,
@@ -26,7 +27,7 @@ self.onmessage = async ({ data: task }) => {
     if (task.kind === 'refine') {
         const pixels = renderPixels(
             view.x, view.y, view.zoom,
-            width, height, task.samples, iterations, normal, palette,
+            width, height, task.samples, iterations, toColoring(colors),
             task.pixels, task.round,
             bands[0], bands[1],
         );
@@ -36,17 +37,17 @@ self.onmessage = async ({ data: task }) => {
     if (task.pass === 'full') {
         const escapes = renderEscapes(
             view.x, view.y, view.zoom,
-            width, height, iterations, normal,
+            width, height, iterations, colors.shading === 'normal',
             task.firstColumn, task.firstRow, task.columnCount, task.rowCount,
             bands[0], bands[1],
         );
-        const pixels = recolor(escapes, normal, palette, bands[0], bands[1]);
+        const pixels = recolor(escapes, toColoring(colors), bands[0], bands[1]);
         self.postMessage({ ...task, pixels, escapes }, [pixels.buffer, escapes.buffer]);
         return;
     }
     const pixels = renderRows(
         view.x, view.y, view.zoom,
-        width, height, iterations, normal, palette,
+        width, height, iterations, toColoring(colors),
         task.firstRow, task.rowCount,
         bands[0], bands[1],
     );

@@ -1,8 +1,8 @@
 use image::Rgb;
+use std::fmt::{self, Display};
+use std::str::FromStr;
 
-pub(crate) const PALETTE_SIZE: usize = 16;
-
-const CLASSIC: [[u8; 3]; PALETTE_SIZE] = [
+const CLASSIC: [[u8; 3]; MAX_STOPS] = [
     [66, 30, 15],
     [25, 7, 26],
     [9, 1, 47],
@@ -21,7 +21,7 @@ const CLASSIC: [[u8; 3]; PALETTE_SIZE] = [
     [106, 52, 3],
 ];
 
-const FIRE: [[u8; 3]; PALETTE_SIZE] = [
+const FIRE: [[u8; 3]; MAX_STOPS] = [
     [20, 0, 0],
     [60, 4, 0],
     [110, 10, 0],
@@ -40,7 +40,7 @@ const FIRE: [[u8; 3]; PALETTE_SIZE] = [
     [50, 5, 0],
 ];
 
-const OCEAN: [[u8; 3]; PALETTE_SIZE] = [
+const OCEAN: [[u8; 3]; MAX_STOPS] = [
     [2, 10, 30],
     [4, 24, 58],
     [6, 42, 88],
@@ -59,7 +59,7 @@ const OCEAN: [[u8; 3]; PALETTE_SIZE] = [
     [6, 26, 56],
 ];
 
-const MONO: [[u8; 3]; PALETTE_SIZE] = [
+const MONO: [[u8; 3]; MAX_STOPS] = [
     [14, 14, 14],
     [23, 23, 23],
     [47, 47, 47],
@@ -78,7 +78,7 @@ const MONO: [[u8; 3]; PALETTE_SIZE] = [
     [23, 23, 23],
 ];
 
-const SUNSET: [[u8; 3]; PALETTE_SIZE] = [
+const SUNSET: [[u8; 3]; MAX_STOPS] = [
     [16, 8, 40],
     [40, 14, 72],
     [72, 20, 100],
@@ -97,79 +97,264 @@ const SUNSET: [[u8; 3]; PALETTE_SIZE] = [
     [36, 16, 58],
 ];
 
-pub const INTERIOR: Rgb<u8> = Rgb([255, 255, 255]);
+/// The interior's color unless another is chosen.
+pub(crate) const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
 
 const LIGHT_HEIGHT: f64 = 1.0;
-const AMBIENT_LIGHT: f64 = 0.3;
-const BRIGHTNESS_BOOST: f64 = 1.3;
+/// How much brighter the default light makes the points that face it, making up for its shadows.
+const BRIGHTNESS_BOOST: f64 = 0.3;
 
-/// Colors that escapes cycle through, by their position in the color bands.
+/// Color bands in one cycle of a palette.
+pub(crate) const CYCLE: f64 = 16.0;
+/// Positions of [`Stop`]s in one cycle.
+pub(crate) const STOP_UNITS: u16 = 10_000;
+pub(crate) const MAX_STOPS: usize = 16;
+
+/// A color of a gradient, and where it lies in the cycle, in ten-thousandths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-pub enum Palette {
-    #[default]
-    Classic,
-    Fire,
-    Ocean,
-    Mono,
-    Sunset,
+pub struct Stop {
+    pub at: u16,
+    pub color: [u8; 3],
+}
+
+/// Colors that escapes cycle through, by their position in the color bands: a gradient between
+/// up to 16 stops, whose end runs into its start.
+///
+/// Its text form is a built-in palette's name, or the stops' colors in hex joined by dashes, as
+/// in `000764-ffffff-ffaa00`. They are spread evenly unless followed by their positions, as in
+/// `000764_0-ffffff_2500-ffaa00_9000`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    stops: [Stop; MAX_STOPS],
+    len: usize,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::CLASSIC
+    }
 }
 
 impl Palette {
-    pub const ALL: [Palette; 5] = [
-        Palette::Classic,
-        Palette::Fire,
-        Palette::Ocean,
-        Palette::Mono,
-        Palette::Sunset,
+    pub const CLASSIC: Palette = Palette::evenly_spaced(&CLASSIC);
+    pub const FIRE: Palette = Palette::evenly_spaced(&FIRE);
+    pub const OCEAN: Palette = Palette::evenly_spaced(&OCEAN);
+    pub const MONO: Palette = Palette::evenly_spaced(&MONO);
+    pub const SUNSET: Palette = Palette::evenly_spaced(&SUNSET);
+
+    pub const BUILT_IN: [(&str, Palette); 5] = [
+        ("classic", Palette::CLASSIC),
+        ("fire", Palette::FIRE),
+        ("ocean", Palette::OCEAN),
+        ("mono", Palette::MONO),
+        ("sunset", Palette::SUNSET),
     ];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Palette::Classic => "classic",
-            Palette::Fire => "fire",
-            Palette::Ocean => "ocean",
-            Palette::Mono => "mono",
-            Palette::Sunset => "sunset",
+    const fn evenly_spaced(colors: &[[u8; 3]; MAX_STOPS]) -> Self {
+        let mut stops = [Stop {
+            at: 0,
+            color: [0; 3],
+        }; MAX_STOPS];
+        let mut i = 0;
+        while i < MAX_STOPS {
+            stops[i] = Stop {
+                at: even_position(i, MAX_STOPS),
+                color: colors[i],
+            };
+            i += 1;
+        }
+        Self {
+            stops,
+            len: MAX_STOPS,
         }
     }
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|palette| palette.name() == name)
-    }
-
-    pub(crate) fn colors(self) -> &'static [[u8; 3]; PALETTE_SIZE] {
-        match self {
-            Palette::Classic => &CLASSIC,
-            Palette::Fire => &FIRE,
-            Palette::Ocean => &OCEAN,
-            Palette::Mono => &MONO,
-            Palette::Sunset => &SUNSET,
+    /// Orders the stops by position. Two at the same one make a sharp edge.
+    pub fn from_stops(stops: &[Stop]) -> Result<Self, ParsePaletteError> {
+        if stops.is_empty() || stops.len() > MAX_STOPS {
+            return Err(ParsePaletteError::Count(stops.len()));
         }
+        if let Some(stop) = stops.iter().find(|stop| stop.at >= STOP_UNITS) {
+            return Err(ParsePaletteError::Position(stop.at.to_string()));
+        }
+        let mut palette = Self {
+            stops: [Stop::default(); MAX_STOPS],
+            len: stops.len(),
+        };
+        palette.stops[..stops.len()].copy_from_slice(stops);
+        palette.stops[..stops.len()].sort_by_key(|stop| stop.at);
+        Ok(palette)
     }
 
-    pub(crate) fn color(self, position: f64) -> Rgb<u8> {
-        let colors = self.colors();
+    pub fn stops(&self) -> &[Stop] {
+        &self.stops[..self.len]
+    }
+
+    pub(crate) fn color(&self, position: f64) -> Rgb<u8> {
         // Exact for a power of two, like `rem_euclid`, which is far slower
-        let size = PALETTE_SIZE as f64;
-        let position = position - (position / size).floor() * size;
-        let index = position as usize % PALETTE_SIZE;
-        let from = colors[index];
-        let to = colors[(index + 1) % PALETTE_SIZE];
-        let t = position.fract();
+        let position = position - (position / CYCLE).floor() * CYCLE;
+        let at = position * (STOP_UNITS as f64 / CYCLE);
+        let stops = self.stops();
+        let next = stops
+            .iter()
+            .position(|stop| stop.at as f64 > at)
+            .unwrap_or(stops.len());
+        let units = STOP_UNITS as f64;
+        // Around the end of the cycle, the last stop runs into the first
+        let last = stops.len() - 1;
+        let (from, start) = match next {
+            0 => (stops[last], stops[last].at as f64 - units),
+            _ => (stops[next - 1], stops[next - 1].at as f64),
+        };
+        let (to, end) = match stops.get(next) {
+            Some(stop) => (*stop, stop.at as f64),
+            None => (stops[0], stops[0].at as f64 + units),
+        };
+        let t = (at - start) / (end - start);
         Rgb(std::array::from_fn(|i| {
-            (from[i] as f64 * (1.0 - t) + to[i] as f64 * t) as u8
+            let (from, to) = (from.color[i] as f64, to.color[i] as f64);
+            // Exact between equal colors
+            (from + (to - from) * t) as u8
         }))
     }
 }
 
-pub fn shade(base: Rgb<u8>, normal: (f64, f64), light: (f64, f64)) -> Rgb<u8> {
-    let t = normal.0 * light.0 + normal.1 * light.1 + LIGHT_HEIGHT;
-    let t = t / (1.0 + LIGHT_HEIGHT);
-    let light_factor = (t * (1.0 - AMBIENT_LIGHT) + AMBIENT_LIGHT).clamp(0.0, 1.0);
-    Rgb(base
-        .0
-        .map(|channel| ((channel as f64 * light_factor * BRIGHTNESS_BOOST) as u32).min(255) as u8))
+/// Where stop `i` of `count` lies when they are spread evenly.
+const fn even_position(i: usize, count: usize) -> u16 {
+    (i * STOP_UNITS as usize / count) as u16
+}
+
+impl Display for Palette {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if let Some((name, _)) = Self::BUILT_IN.iter().find(|(_, p)| p == self) {
+            return f.write_str(name);
+        }
+        let stops = self.stops();
+        let even = stops
+            .iter()
+            .enumerate()
+            .all(|(i, stop)| stop.at == even_position(i, stops.len()));
+        for (i, stop) in stops.iter().enumerate() {
+            let [r, g, b] = stop.color;
+            let dash = if i > 0 { "-" } else { "" };
+            write!(f, "{dash}{r:02x}{g:02x}{b:02x}")?;
+            if !even {
+                write!(f, "_{}", stop.at)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for Palette {
+    type Err = ParsePaletteError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if let Some((_, palette)) = Self::BUILT_IN.iter().find(|(name, _)| *name == text) {
+            return Ok(*palette);
+        }
+        let count = text.split('-').count();
+        let stops = text
+            .split('-')
+            .enumerate()
+            .map(|(i, stop)| {
+                let (color, at) = match stop.split_once('_') {
+                    Some((color, at)) => {
+                        let error = || ParsePaletteError::Position(at.to_string());
+                        (color, at.parse().map_err(|_| error())?)
+                    }
+                    None => (stop, even_position(i, count)),
+                };
+                let color = parse_color(color)
+                    .ok_or_else(|| ParsePaletteError::Color(color.to_string()))?;
+                Ok(Stop { at, color: color.0 })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::from_stops(&stops)
+    }
+}
+
+/// Reads a color written as six hex digits.
+pub fn parse_color(text: &str) -> Option<Rgb<u8>> {
+    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(text, 16).ok()?.to_be_bytes();
+    Some(Rgb([r, g, b]))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParsePaletteError {
+    Count(usize),
+    Color(String),
+    Position(String),
+}
+
+impl Display for ParsePaletteError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Count(count) => write!(f, "{count} colors, but a palette has 1 to {MAX_STOPS}"),
+            Self::Color(text) => write!(
+                f,
+                "\"{text}\" is neither a palette nor a color of six hex digits"
+            ),
+            Self::Position(text) => write!(
+                f,
+                "\"{text}\" is not a position from 0 to {}",
+                STOP_UNITS - 1
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ParsePaletteError {}
+
+/// The light that [`Shading::Normal`](crate::Shading::Normal) shades with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    /// Where the light comes from, in degrees clockwise from the right.
+    pub angle: f64,
+    /// How dark the shadows are, from 0 for none to 1 for black.
+    pub strength: f64,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            angle: 45.0,
+            strength: 0.7,
+        }
+    }
+}
+
+impl Light {
+    pub(crate) fn shader(self) -> Shader {
+        let (y, x) = self.angle.to_radians().sin_cos();
+        Shader {
+            direction: (x, y),
+            ambient: 1.0 - self.strength,
+            boost: 1.0 + BRIGHTNESS_BOOST * self.strength / Self::default().strength,
+        }
+    }
+}
+
+/// A [`Light`] as the shading formula uses it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shader {
+    pub(crate) direction: (f64, f64),
+    pub(crate) ambient: f64,
+    pub(crate) boost: f64,
+}
+
+impl Shader {
+    pub(crate) fn shade(&self, base: Rgb<u8>, normal: (f64, f64)) -> Rgb<u8> {
+        let t = normal.0 * self.direction.0 + normal.1 * self.direction.1 + LIGHT_HEIGHT;
+        let t = t / (1.0 + LIGHT_HEIGHT);
+        let light = (t * (1.0 - self.ambient) + self.ambient).clamp(0.0, 1.0) * self.boost;
+        Rgb(base
+            .0
+            .map(|channel| ((channel as f64 * light) as u32).min(255) as u8))
+    }
 }
 
 #[cfg(test)]
@@ -177,25 +362,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_round_trip() {
-        for palette in Palette::ALL {
-            assert_eq!(Palette::from_name(palette.name()), Some(palette));
+    fn text_round_trips() {
+        for (name, palette) in Palette::BUILT_IN {
+            assert_eq!(name.parse(), Ok(palette));
+            assert_eq!(palette.to_string(), name);
         }
-        assert_eq!(Palette::from_name("plaid"), None);
+        for text in [
+            "102030",
+            "000764-ffffff-ffaa00",
+            "000764_0-ffffff_2500-ffaa00_9999",
+        ] {
+            let palette: Palette = text.parse().unwrap();
+            assert_eq!(palette.to_string(), text);
+        }
+        let unordered: Palette = "ffaa00_9000-ffffff_2500".parse().unwrap();
+        assert_eq!(unordered.to_string(), "ffffff_2500-ffaa00_9000");
+    }
+
+    #[test]
+    fn rejects_malformed_text() {
+        let too_many = vec!["000000"; MAX_STOPS + 1].join("-");
+        for text in [
+            "",
+            "plaid",
+            "00076",
+            "+00764",
+            "000764-",
+            "000764_10000",
+            "000764_-1",
+            "000764_x",
+            "é0764",
+            &too_many,
+        ] {
+            assert!(text.parse::<Palette>().is_err(), "{text}");
+        }
     }
 
     #[test]
     fn palettes_cycle_through_their_colors() {
-        for palette in Palette::ALL {
-            let colors = palette.colors();
-            for (i, color) in colors.iter().enumerate() {
-                assert_eq!(palette.color(i as f64).0, *color);
-                assert_eq!(palette.color((i + PALETTE_SIZE) as f64).0, *color);
+        for (_, palette) in Palette::BUILT_IN {
+            for (i, stop) in palette.stops().iter().enumerate() {
+                assert_eq!(palette.color(i as f64).0, stop.color);
+                assert_eq!(palette.color(i as f64 + CYCLE).0, stop.color);
             }
-            assert_eq!(
-                palette.color(-0.5),
-                palette.color(PALETTE_SIZE as f64 - 0.5)
-            );
+            assert_eq!(palette.color(-0.5), palette.color(CYCLE - 0.5));
         }
+    }
+
+    #[test]
+    fn gradients_run_between_their_stops() {
+        let gray = |text: &str, at: f64| text.parse::<Palette>().unwrap().color(at * CYCLE).0[0];
+        let ramp = "000000_2500-c80000_7500";
+        for (at, expected) in [(0.25, 0), (0.5, 100), (0.75, 200), (0.0, 100), (0.875, 150)] {
+            assert_eq!(gray(ramp, at), expected, "at {at}");
+        }
+        let edge = "000000_0-000000_5000-c80000_5000-c80000_9000";
+        assert_eq!(gray(edge, 0.4999), 0);
+        assert_eq!(gray(edge, 0.5), 200);
+        assert_eq!(gray("c80000_300", 0.0), 200);
+    }
+
+    #[test]
+    fn light_without_strength_leaves_colors_alone() {
+        let color = Rgb([10, 100, 250]);
+        let light = |angle, strength| Light { angle, strength }.shader();
+        assert_eq!(light(30.0, 0.0).shade(color, (0.6, -0.8)), color);
+        // Clockwise, as y points down
+        let from_below = light(90.0, 1.0);
+        assert_eq!(from_below.shade(color, (0.0, -1.0)), Rgb([0, 0, 0]));
+        assert_eq!(from_below.shade(color, (0.0, 1.0)), Rgb([14, 142, 255]));
     }
 }

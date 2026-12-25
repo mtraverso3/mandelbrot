@@ -1,4 +1,5 @@
-import { maxZoom, normalizeCoordinate, paletteNames, presetNames } from './mandelbrot_web.js';
+import { readColors, writeColors } from './colors.js';
+import { maxZoom, normalizeCoordinate, presetNames } from './mandelbrot_web.js';
 import { presetFor } from './view.js';
 
 export const MAX_ITERATIONS = 10000000;
@@ -27,20 +28,26 @@ export function readHash() {
         view: validView ? view : presetFor(preset),
         iterations: fixed ? iterations : DEFAULT_ITERATIONS,
         autoIterations: !fixed,
-        shading: params.get('s') === 'flat' ? 'flat' : 'normal',
-        palette: paletteNames().includes(params.get('c')) ? params.get('c') : 'classic',
+        colors: readColors(params),
+        bands: readBands(params.get('b')),
     };
 }
 
+// The color bands a shared view was drawn in, or null to choose them afresh
+function readBands(text) {
+    const [scale, phase] = (text ?? '').split('_').map(Number);
+    return scale > 0 && Number.isFinite(scale) && Number.isFinite(phase) ? [scale, phase] : null;
+}
+
 export function hash(state) {
-    const { view, iterations, autoIterations, shading, palette, preset } = state;
+    const { view, iterations, autoIterations, colors, bands, preset } = state;
     return '#' + new URLSearchParams({
         x: view.x,
         y: view.y,
         z: view.zoom,
         it: autoIterations ? 'auto' : iterations,
-        s: shading,
-        c: palette,
+        ...writeColors(colors),
+        ...(bands && { b: bands.map((value) => Number(value.toPrecision(10))).join('_') }),
         p: preset,
     });
 }
