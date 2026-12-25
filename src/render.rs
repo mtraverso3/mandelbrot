@@ -1,10 +1,12 @@
 use crate::bands::{ColorBands, MIN_PROBE_ESCAPES, Spread};
 use crate::color::{self, CYCLE, Light, Outline, Palette, Shader};
 use crate::deep::unit_exponent;
+use crate::fill::{Iterate, TILE, Tile};
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::ReferenceOrbit;
 use crate::probe::{Points, Tally};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
+use crate::scaled::ldexp;
 use crate::{Coordinate, Formula, Scaled, Zoom};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
@@ -536,18 +538,18 @@ impl Renderer {
     ) -> Vec<[u8; 3]> {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
+        // Enough to keep the lanes busy
+        const CHUNK: usize = 1024;
         points
-            .par_chunks(LANES)
+            .par_chunks(CHUNK)
             .flat_map_iter(|chunk| {
-                let lane = |i: usize| chunk[i.min(chunk.len() - 1)];
-                let c = std::array::from_fn(|i| frame.point(lane(i)));
-                let escapes = escape_lanes::<M, TRACK_DERIVATIVE>(
-                    &c.map(|c| c.0),
-                    &c.map(|c| c.1),
+                let mut colors = vec![[0; 3]; chunk.len()];
+                escape_points::<M, TRACK_DERIVATIVE>(
+                    &mut chunk.iter().map(|&point| frame.point(point)),
                     max_iterations,
+                    &mut |i, escape| colors[i] = frame.color(escape).0,
                 );
-                let colors = escapes.map(|escape| frame.color(escape.as_ref()).0);
-                colors.into_iter().take(chunk.len())
+                colors
             })
             .collect()
     }
@@ -578,19 +580,10 @@ impl Renderer {
     ) {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
-        rows.par_chunks_mut(self.opts.width as usize)
-            .enumerate()
-            .for_each(|(offset, row)| {
-                let ci = frame.imag(first_row as usize + offset);
-                for (block, pixels) in row.chunks_mut(LANES).enumerate() {
-                    let cr = std::array::from_fn(|lane| frame.real(block * LANES + lane));
-                    let escapes =
-                        escape_lanes::<M, TRACK_DERIVATIVE>(&cr, &[ci; LANES], max_iterations);
-                    for (out, escape) in pixels.iter_mut().zip(&escapes) {
-                        *out = pixel(escape.as_ref());
-                    }
-                }
-            });
+        self.map_tiles(first_row, rows, pixel, &|pixels, found| {
+            let mut points = pixels.iter().map(|&(x, y)| (frame.real(x), frame.imag(y)));
+            escape_points::<M, TRACK_DERIVATIVE>(&mut points, max_iterations, found);
+        });
     }
 
     fn map_perturbed<const TRACK_DERIVATIVE: bool, T: Send>(
@@ -602,15 +595,33 @@ impl Renderer {
     ) {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
-        rows.par_chunks_mut(self.opts.width as usize)
+        self.map_tiles(first_row, rows, pixel, &|pixels, found| {
+            for (i, &(x, y)) in pixels.iter().enumerate() {
+                let dc = (frame.offset_x(x), frame.offset_y(y));
+                let escape =
+                    orbit.escape_in_units::<TRACK_DERIVATIVE>(dc, frame.unit, max_iterations);
+                found(i, escape.as_ref());
+            }
+        });
+    }
+
+    /// Fills whole rows with `pixel` of the escapes that `iterate` finds for a list of pixels,
+    /// passing them on with their indices.
+    fn map_tiles<T: Send>(
+        &self,
+        first_row: u32,
+        rows: &mut [T],
+        pixel: impl Fn(Option<&Escape>) -> T + Sync,
+        iterate: &Iterate<'_>,
+    ) {
+        let width = self.opts.width as usize;
+        let has_no_holes = self.view.formula == Formula::Mandelbrot;
+        rows.par_chunks_mut(width * TILE)
             .enumerate()
-            .for_each(|(offset, row)| {
-                let dci = frame.offset_y(first_row as usize + offset);
-                for (x, out) in row.iter_mut().enumerate() {
-                    let dc = (frame.offset_x(x), dci);
-                    let escape =
-                        orbit.escape_in_units::<TRACK_DERIVATIVE>(dc, frame.unit, max_iterations);
-                    *out = pixel(escape.as_ref());
+            .for_each(|(strip, rows)| {
+                let top = first_row as usize + strip * TILE;
+                for left in (0..width).step_by(TILE) {
+                    Tile::new((left, top), rows, width, &pixel, iterate).render(has_no_holes);
                 }
             });
     }
@@ -808,22 +819,24 @@ pub(crate) struct Escape {
 }
 
 impl Escape {
+    fn log_modulus(&self) -> f64 {
+        self.norm_sqr.ln() * 0.5
+    }
+
     pub(crate) fn smooth_iterations(&self) -> f64 {
-        let log_modulus = self.norm_sqr.ln() * 0.5;
-        let nu = (log_modulus / std::f64::consts::LN_2).log2();
+        let nu = (self.log_modulus() / std::f64::consts::LN_2).log2();
         self.iterations as f64 + 1.0 - nu
     }
 
     pub(crate) fn normal(&self) -> (f64, f64) {
         let (x, y) = rescale(self.gradient);
-        let length = x.hypot(y);
+        let length = (x * x + y * y).sqrt();
         (x / length, y / length)
     }
 
     /// The estimated distance to the set.
     pub(crate) fn distance(&self) -> f64 {
-        let modulus = self.norm_sqr.sqrt();
-        modulus * modulus.ln() / self.gradient.norm()
+        self.norm_sqr.sqrt() * self.log_modulus() / self.gradient.norm()
     }
 }
 
@@ -833,14 +846,21 @@ fn rescale((x, y): (f64, f64)) -> (f64, f64) {
     if largest == 0.0 || !largest.is_finite() {
         return (x, y);
     }
-    let scale = 2f64.powi(-(largest.log2().floor() as i32));
-    (x * scale, y * scale)
+    // Read off the bits, as this runs for every pixel and logarithms are slow
+    let exponent = (largest.to_bits() >> 52) as i32 - 1023;
+    (ldexp(x, -exponent), ldexp(y, -exponent))
 }
 
 type Lanes = [f64; LANES];
 
-/// Adjacent pixels iterated in lockstep so the arithmetic vectorizes.
+/// Points iterated side by side so the arithmetic vectorizes.
 struct Block {
+    /// Which point each lane holds, if any
+    points: [Option<usize>; LANES],
+    /// The step at which each point started
+    started: [usize; LANES],
+    /// The iterations after which each lane takes its next checkpoint
+    next_checkpoint: [usize; LANES],
     cr: Lanes,
     ci: Lanes,
     zr: Lanes,
@@ -850,41 +870,37 @@ struct Block {
     by_ci: (Lanes, Lanes),
     checkpoint_r: Lanes,
     checkpoint_i: Lanes,
-    active: usize,
 }
 
 impl Block {
-    fn new<M: Map>(cr: &Lanes, ci: &Lanes) -> Self {
-        let mut block = Self {
-            cr: *cr,
-            ci: *ci,
-            zr: [0.0; LANES],
-            zi: [0.0; LANES],
-            by_cr: ([1.0; LANES], [0.0; LANES]),
-            by_ci: ([0.0; LANES], [1.0; LANES]),
-            checkpoint_r: [0.0; LANES],
-            checkpoint_i: [0.0; LANES],
-            active: LANES,
-        };
-        for lane in 0..LANES {
-            if M::FORMULA == Formula::Mandelbrot
-                && in_main_cardioid_or_bulb(block.cr[lane], block.ci[lane])
-            {
-                block.retire(lane);
-            }
+    fn empty() -> Self {
+        let nan = [f64::NAN; LANES];
+        Self {
+            points: [None; LANES],
+            started: [0; LANES],
+            next_checkpoint: [0; LANES],
+            cr: nan,
+            ci: nan,
+            zr: nan,
+            zi: nan,
+            by_cr: (nan, nan),
+            by_ci: (nan, nan),
+            checkpoint_r: nan,
+            checkpoint_i: nan,
         }
-        block
     }
 
-    /// Parks a lane on the fixed point z = 0 with a NaN checkpoint so no check fires again.
-    fn retire(&mut self, lane: usize) {
-        debug_assert!(self.is_active(lane));
-        self.cr[lane] = 0.0;
-        self.ci[lane] = 0.0;
-        self.zr[lane] = 0.0;
-        self.zi[lane] = 0.0;
-        self.checkpoint_r[lane] = f64::NAN;
-        self.active -= 1;
+    /// Starts on a point at a step, or fills the lane with NaN, on which every check fails.
+    fn take(&mut self, lane: usize, next: Option<(usize, Complex)>, step: usize) {
+        let ((cr, ci), z) = next.map_or(((f64::NAN, f64::NAN), f64::NAN), |(_, c)| (c, 0.0));
+        self.points[lane] = next.map(|(point, _)| point);
+        self.started[lane] = step;
+        self.next_checkpoint[lane] = CYCLE_CHECK_START + 1;
+        (self.cr[lane], self.ci[lane]) = (cr, ci);
+        (self.zr[lane], self.zi[lane]) = (z, z);
+        (self.by_cr.0[lane], self.by_cr.1[lane]) = (1.0, 0.0);
+        (self.by_ci.0[lane], self.by_ci.1[lane]) = (0.0, 1.0);
+        (self.checkpoint_r[lane], self.checkpoint_i[lane]) = (z, z);
     }
 
     /// A derivative after the next step, but for what c adds. Whole lanes at a time, as the
@@ -916,44 +932,98 @@ impl Block {
         }
     }
 
-    fn is_active(&self, lane: usize) -> bool {
-        !self.checkpoint_r[lane].is_nan()
-    }
-
-    fn is_cycling(&self, lane: usize) -> bool {
-        self.zr[lane] == self.checkpoint_r[lane] && self.zi[lane] == self.checkpoint_i[lane]
+    /// The first step before which a lane takes a checkpoint or reaches the limit.
+    fn next_stop(&self, max_iterations: usize) -> usize {
+        let taken = (0..LANES).filter(|&lane| self.points[lane].is_some());
+        let stops =
+            taken.map(|lane| self.started[lane] + self.next_checkpoint[lane].min(max_iterations));
+        stops.min().unwrap_or(usize::MAX)
     }
 }
 
-pub(crate) fn escape_lanes<M: Map, const TRACK_DERIVATIVE: bool>(
-    cr: &Lanes,
-    ci: &Lanes,
-    max_iterations: usize,
-) -> [Option<Escape>; LANES] {
-    let mut escapes = [None; LANES];
-    let mut b = Block::new::<M>(cr, ci);
-    let mut next_checkpoint = CYCLE_CHECK_START;
+/// The points that wait for a lane, and what to do with those that are done.
+struct Queue<'a> {
+    points: std::iter::Enumerate<&'a mut dyn Iterator<Item = Complex>>,
+    found: &'a mut dyn FnMut(usize, Option<&Escape>),
+    /// Whether the two largest areas of the set need no iterating
+    skips_bulbs: bool,
+    /// How many points lanes hold
+    held: usize,
+}
 
-    for n in 0..max_iterations {
-        if b.active == 0 {
-            break;
+impl Queue<'_> {
+    /// Passes on what became of the point in a lane, if any, and starts the next that takes
+    /// iterating at a step.
+    #[inline(never)]
+    fn replace(&mut self, block: &mut Block, lane: usize, escape: Option<&Escape>, step: usize) {
+        if let Some(point) = block.points[lane].take() {
+            self.held -= 1;
+            (self.found)(point, escape);
+        }
+        let next = loop {
+            match self.points.next() {
+                Some((point, (cr, ci))) if self.skips_bulbs && in_main_cardioid_or_bulb(cr, ci) => {
+                    (self.found)(point, None);
+                }
+                next => break next,
+            }
+        };
+        self.held += next.is_some() as usize;
+        block.take(lane, next, step);
+    }
+}
+
+/// Finds the escapes of `points`, passing each on to `found` with its index as soon as it is known.
+/// Every lane takes the next point once it is done with one, so none waits for the others.
+pub(crate) fn escape_points<'a, M: Map, const TRACK_DERIVATIVE: bool>(
+    points: &'a mut (dyn Iterator<Item = Complex> + 'a),
+    max_iterations: usize,
+    found: &'a mut (dyn FnMut(usize, Option<&Escape>) + 'a),
+) {
+    let mut b = Block::empty();
+    let mut queue = Queue {
+        points: points.enumerate(),
+        found,
+        skips_bulbs: M::FORMULA == Formula::Mandelbrot,
+        held: 0,
+    };
+    let mut step = 0;
+    let mut stop = 0;
+    for lane in 0..LANES {
+        queue.replace(&mut b, lane, None, step);
+    }
+
+    while queue.held > 0 {
+        if step >= stop {
+            for lane in 0..LANES {
+                let n = step - b.started[lane];
+                if b.points[lane].is_some() && n >= max_iterations {
+                    queue.replace(&mut b, lane, None, step);
+                } else if n == b.next_checkpoint[lane] {
+                    b.checkpoint_r[lane] = b.zr[lane];
+                    b.checkpoint_i[lane] = b.zi[lane];
+                    b.next_checkpoint[lane] = 2 * n - 1;
+                }
+            }
+            stop = b.next_stop(max_iterations);
         }
         let mut zr2: Lanes = std::array::from_fn(|i| b.zr[i] * b.zr[i]);
         let mut zi2: Lanes = std::array::from_fn(|i| b.zi[i] * b.zi[i]);
         let norm_sqr: Lanes = std::array::from_fn(|i| zr2[i] + zi2[i]);
 
-        if norm_sqr.iter().any(|&r| r > ESCAPE_RADIUS_SQR) {
+        if any(|i| norm_sqr[i] > ESCAPE_RADIUS_SQR) {
             for lane in 0..LANES {
                 if norm_sqr[lane] > ESCAPE_RADIUS_SQR {
-                    escapes[lane] = Some(Escape {
-                        iterations: n,
+                    let escape = Escape {
+                        iterations: step - b.started[lane],
                         norm_sqr: norm_sqr[lane],
                         gradient: b.gradient::<M>(lane),
-                    });
-                    b.retire(lane);
+                    };
+                    queue.replace(&mut b, lane, Some(&escape), step);
                     (zr2[lane], zi2[lane]) = (0.0, 0.0);
                 }
             }
+            stop = b.next_stop(max_iterations);
         }
 
         if TRACK_DERIVATIVE {
@@ -970,26 +1040,42 @@ pub(crate) fn escape_lanes<M: Map, const TRACK_DERIVATIVE: bool>(
             b.zr[i] = re + b.cr[i];
             b.zi[i] = im + b.ci[i];
         }
+        step += 1;
 
         // An exactly repeated state means the orbit is periodic and can never escape.
-        if (0..LANES).any(|lane| b.is_cycling(lane)) {
+        let is_cycling =
+            |b: &Block, i: usize| (b.zr[i] == b.checkpoint_r[i]) & (b.zi[i] == b.checkpoint_i[i]);
+        // Repeating one part is rare enough to look at the other only then
+        if any(|i| b.zr[i] == b.checkpoint_r[i]) {
             for lane in 0..LANES {
-                if b.is_cycling(lane) {
-                    b.retire(lane);
+                if is_cycling(&b, lane) {
+                    queue.replace(&mut b, lane, None, step);
                 }
             }
-        }
-        if n == next_checkpoint {
-            for i in 0..LANES {
-                if b.is_active(i) {
-                    b.checkpoint_r[i] = b.zr[i];
-                    b.checkpoint_i[i] = b.zi[i];
-                }
-            }
-            next_checkpoint *= 2;
+            stop = b.next_stop(max_iterations);
         }
     }
+}
+
+/// The escapes of as many points as there are lanes.
+#[cfg(test)]
+pub(crate) fn escape_lanes<M: Map, const TRACK_DERIVATIVE: bool>(
+    cr: &Lanes,
+    ci: &Lanes,
+    max_iterations: usize,
+) -> [Option<Escape>; LANES] {
+    let mut escapes = [None; LANES];
+    let mut points = (0..LANES).map(|i| (cr[i], ci[i]));
+    escape_points::<M, TRACK_DERIVATIVE>(&mut points, max_iterations, &mut |i, escape| {
+        escapes[i] = escape.copied();
+    });
     escapes
+}
+
+/// Whether `check` holds for any lane, without branching on each so that it vectorizes.
+#[inline(always)]
+fn any(check: impl Fn(usize) -> bool) -> bool {
+    (0..LANES).fold(false, |any, lane| any | check(lane))
 }
 
 pub(crate) fn in_main_cardioid_or_bulb(cr: f64, ci: f64) -> bool {
@@ -1032,6 +1118,95 @@ pub(crate) fn colorings(opts: RenderOptions) -> Vec<RenderOptions> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formula::Mandelbrot;
+
+    /// One point by itself, a step at a time.
+    fn escape_one<M: Map>((cr, ci): Complex, max_iterations: usize) -> Option<Escape> {
+        let (mut zr, mut zi) = (0.0, 0.0);
+        let mut derivative = M::Linear::ONE;
+        for iterations in 0..max_iterations {
+            let norm_sqr = zr * zr + zi * zi;
+            if norm_sqr > ESCAPE_RADIUS_SQR {
+                return Some(Escape {
+                    iterations,
+                    norm_sqr,
+                    gradient: derivative.gradient((zr, zi)),
+                });
+            }
+            derivative = M::slope((zr, zi)).after(derivative).plus(M::Linear::ONE);
+            let (re, im) = M::fold((zr * zr - zi * zi, 2.0 * zr * zi));
+            (zr, zi) = (re + cr, im + ci);
+        }
+        None
+    }
+
+    #[test]
+    fn points_escape_as_they_do_alone() {
+        const SIDE: usize = 40;
+        let at = |i: usize| (i % SIDE, i / SIDE);
+        let points: Vec<_> = (0..SIDE * SIDE + 3)
+            .map(|i| (at(i).0 as f64 * 0.075 - 2.1, at(i).1 as f64 * 0.075 - 1.5))
+            .collect();
+        for formula in Formula::ALL {
+            for limit in [0, 1, 16, 17, 18, 33, 700] {
+                let mut found = vec![0; points.len()];
+                with_map!(formula, M => escape_points::<M, true>(
+                    &mut points.iter().copied(),
+                    limit,
+                    &mut |i, escape| {
+                        found[i] += 1;
+                        let alone = escape_one::<M>(points[i], limit);
+                        let key = |e: &Escape| (e.iterations, e.norm_sqr);
+                        assert_eq!(escape.map(key), alone.as_ref().map(key), "{:?}", points[i]);
+                        let tracked = escape.zip(alone.as_ref());
+                        // Folds have no slope on their creases, where some of these points lie
+                        if let (Formula::Mandelbrot, Some((a, b))) = (formula, tracked) {
+                            let (ax, ay) = a.normal();
+                            let (bx, by) = b.normal();
+                            assert!((ax - bx).hypot(ay - by) < 1e-9);
+                        }
+                    },
+                ));
+                assert!(found.iter().all(|&times| times == 1), "{formula} {limit}");
+            }
+        }
+    }
+
+    #[test]
+    fn filled_areas_match_iterating_every_pixel() {
+        let views = [
+            (-0.75, 0.05, 12.0),
+            (-1.7687788, 0.0017389, 300.0),
+            (0.2855, 0.0114, 400.0),
+            (-0.7453, 0.1127, 300.0),
+        ];
+        for (x, y, zoom) in views {
+            let view = Viewport::from_f64(x, y, zoom);
+            let opts = RenderOptions {
+                width: 300,
+                height: 200,
+                max_iterations: 600,
+                ..RenderOptions::default()
+            };
+            let renderer = Renderer::new(&view, &opts);
+            let mut escapes = vec![[0; 2]; 300 * 200];
+            renderer.render_escapes(0, &mut escapes);
+            let points = (0..escapes.len()).map(|i| {
+                let frame = &renderer.frame;
+                (frame.real(i % 300), frame.imag(i / 300))
+            });
+            let mut filled = 0;
+            escape_points::<Mandelbrot, false>(&mut { points }, 600, &mut |i, escape| {
+                filled += escape.is_none() as usize;
+                assert_eq!(
+                    escapes[i] == PACKED_INTERIOR,
+                    escape.is_none(),
+                    "{i} at {zoom}"
+                );
+            });
+            assert!(filled > 1000, "{zoom}");
+        }
+    }
 
     fn reference_escape(
         formula: Formula,
