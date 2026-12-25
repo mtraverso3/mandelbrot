@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798188032398,
+  "lastUpdate": 1798188357101,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -3112,6 +3112,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.95",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 139.17 ms, max 144.98 ms, 8 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "463256999caed8a24a43b41c019d4a2e06214a86",
+          "message": "Recolor the finished picture instead of rendering it again\n\nChanging the palette or shading in the web viewer used to iterate every\npixel again. Full renders now also return each pixel's smooth iteration\ncount and normal, packed into 8 bytes, and the main thread colors the\npicture again from those. Smoothing then reruns on top. Switching a flat\nrender to normal shading still renders, as flat renders do not track\nnormals.\n\nA GPU render that fails partway now starts over on the CPU with its row\ncount reset, rather than finishing early with rows missing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUzLoYXTf8eStK4hBvV",
+          "timestamp": "2026-12-25T00:43:37-08:00",
+          "tree_id": "470c60e0f8beace2dac797a6cd7be2cbb6041933",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/463256999caed8a24a43b41c019d4a2e06214a86"
+        },
+        "date": 1798188356577,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 42.27,
+            "range": "± 3.71",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 41.16 ms, max 55.32 ms, 23 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 28.43,
+            "range": "± 0.85",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 27.72 ms, max 31.17 ms, 35 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 651.64,
+            "range": "± 4.94",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 649.52 ms, max 663.11 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 417.12,
+            "range": "± 22.29",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 406.98 ms, max 469.34 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 614.01,
+            "range": "± 6.1",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 607.44 ms, max 622.82 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 416.47,
+            "range": "± 0.66",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 415.64 ms, max 417.39 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 96.03,
+            "range": "± 0.71",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 94.89 ms, max 97.20 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 518.18,
+            "range": "± 7.28",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 510.73 ms, max 528.49 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 342.54,
+            "range": "± 2.53",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 337.60 ms, max 343.31 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 90.41,
+            "range": "± 4.74",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 89.16 ms, max 104.34 ms, 11 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 43.41,
+            "range": "± 0.69",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 42.70 ms, max 45.92 ms, 23 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 72,
+            "range": "± 0.91",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 70.98 ms, max 74.62 ms, 14 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 23.33,
+            "range": "± 0.81",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 21.40 ms, max 24.93 ms, 44 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 108.53,
+            "range": "± 1.9",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 105.05 ms, max 111.64 ms, 10 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
