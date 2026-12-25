@@ -692,6 +692,7 @@ impl GpuRenderer {
             orbit,
             max_iterations: opts.max_iterations,
             skip: variant.skip,
+            deep: variant.deep,
             pixels,
         };
         let buffers = match self.keep(None) {

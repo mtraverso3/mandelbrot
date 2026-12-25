@@ -17,6 +17,8 @@ use wgpu::util::DeviceExt;
 /// Size of `State` in the shader, with complex numbers and with matrices for linear maps.
 const COMPLEX_STATE_SIZE: usize = 72;
 const MATRIX_STATE_SIZE: usize = 88;
+/// Bytes the tables are made of at a time.
+const WORD: usize = size_of::<u32>();
 /// More than any orbit that fits a buffer has.
 const MAX_SKIP_LEVELS: usize = 32;
 /// Iterate passes in one submission, at most.
@@ -58,6 +60,10 @@ pub(super) struct Params {
     outline: [f32; 4],
     palette: [[f32; 4]; MAX_STOPS],
     skips: [[u32; 4]; MAX_SKIP_LEVELS],
+    skip_maps: u32,
+    skip_mantissas: u32,
+    skip_exponents: u32,
+    orbit_length: u32,
 }
 
 impl Params {
@@ -65,7 +71,9 @@ impl Params {
     pub(super) fn new(renderer: &Renderer, buffers: &Buffers, output: Output) -> Self {
         let opts = renderer.options();
         let view = renderer.view();
-        let Tables { orbit, skips, .. } = &buffers.tables;
+        let Tables {
+            orbit, len, skips, ..
+        } = &buffers.tables;
         let colors = renderer.shader_colors();
         let (pixel_mantissa, pixel_exponent) = split(renderer.pixel_size());
         let (left, top) = renderer.origin();
@@ -101,7 +109,11 @@ impl Params {
             interior: colors.interior,
             outline: colors.outline,
             palette: colors.palette,
-            skips: *skips,
+            skips: skips.levels,
+            skip_maps: skips.maps,
+            skip_mantissas: skips.mantissas,
+            skip_exponents: skips.exponents,
+            orbit_length: *len as u32,
         }
     }
 }
@@ -144,25 +156,32 @@ fn split_map<L: Uploaded>(map: L) -> (L::Entries, i32) {
     (map.scale(2f64.powi(-exponent)).entries(), exponent)
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct OrbitPoint {
-    z: [f32; 2],
-    mantissa: [f32; 2],
-    exponent: i32,
-    _padding: u32,
+/// The orbit's points as `orbit` has them in the shader.
+fn upload_orbit(orbit: &ReferenceOrbit, max_iterations: usize, deep: bool) -> Vec<u32> {
+    let points = orbit.points_within(max_iterations);
+    let mut words = Vec::with_capacity(orbit_size(points.len(), deep) / WORD);
+    words.extend(points.iter().flat_map(|z| z.entries().map(f32::to_bits)));
+    if deep {
+        let mut split: Vec<_> = points.iter().map(|&z| split_map(z)).collect();
+        for tiny in orbit.tiny_points_within(max_iterations) {
+            let (z, exponent) = with_shared_exponent(orbit.point(tiny.index));
+            let (mantissa, rest) = split_map(z);
+            split[tiny.index] = (mantissa, exponent + rest);
+        }
+        words.extend(split.iter().flat_map(|(z, _)| z.map(f32::to_bits)));
+        words.extend(split.iter().map(|&(_, exponent)| exponent as u32));
+        words.resize(words.len().next_multiple_of(2), 0);
+    }
+    words
 }
 
-impl OrbitPoint {
-    fn new(z: (f64, f64)) -> Self {
-        let (mantissa, exponent) = split_map(z);
-        Self {
-            z: [z.0 as f32, z.1 as f32],
-            mantissa,
-            exponent,
-            _padding: 0,
-        }
-    }
+fn orbit_size(len: usize, deep: bool) -> usize {
+    let words = if deep {
+        (5 * len).next_multiple_of(2)
+    } else {
+        2 * len
+    };
+    words * WORD
 }
 
 /// Linear maps as the shader takes them.
@@ -196,59 +215,68 @@ impl Uploaded for Matrix {
     }
 }
 
-// Packed only so it can be generic: every field is made of 32-bit words
-#[repr(C, packed)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Step<E> {
-    a: E,
-    b: E,
-    a_mantissa: E,
-    b_mantissa: E,
-    a_exponent: i32,
-    b_exponent: i32,
-    radius_sqr: f32,
-    radius_mantissa: f32,
-    radius_exponent: i32,
-    _padding: u32,
+/// Where to find what in a skip table on the GPU.
+#[derive(Clone, Copy, Default)]
+struct SkipLayout {
+    /// The first step and the number of steps of each level
+    levels: [[u32; 4]; MAX_SKIP_LEVELS],
+    maps: u32,
+    mantissas: u32,
+    exponents: u32,
 }
 
-impl<E: Pod> Step<E> {
-    fn new<L: Uploaded<Entries = E>>(step: &bla::Step<L>) -> Self {
-        let (a_mantissa, a_exponent) = split_map(step.a);
-        let (b_mantissa, b_exponent) = split_map(step.b);
-        let (radius_mantissa, radius_exponent) = split(step.radius_sqr.sqrt());
-        Self {
-            a: step.a.entries(),
-            b: step.b.entries(),
-            a_mantissa,
-            b_mantissa,
-            a_exponent,
-            b_exponent,
-            radius_sqr: step.radius_sqr as f32,
-            radius_mantissa,
-            radius_exponent,
-            _padding: 0,
-        }
-    }
+fn steps_size<L: Uploaded>(table: &bla::Table<L>, points: usize, deep: bool) -> usize {
+    let steps: usize = table.levels_within(points).map(<[_]>::len).sum();
+    let maps = 2 * size_of::<L::Entries>();
+    let deep_size = if deep { maps + 4 * WORD } else { 0 };
+    steps.next_multiple_of(4) * WORD + steps * (maps + deep_size)
 }
 
-fn steps_size<L: Uploaded>(table: &bla::Table<L>, points: usize) -> usize {
-    let steps = table.levels_within(points).map(<[_]>::len);
-    steps.sum::<usize>() * size_of::<Step<L::Entries>>()
-}
-
-/// The steps, and where each level starts and its length.
+/// The steps as `bla` has them in the shader.
 fn upload_steps<L: Uploaded>(
     table: &bla::Table<L>,
     points: usize,
-) -> (Vec<u8>, [[u32; 4]; MAX_SKIP_LEVELS]) {
-    let mut skips = [[0; 4]; MAX_SKIP_LEVELS];
-    let mut steps: Vec<Step<L::Entries>> = Vec::new();
-    for (skip, level) in skips[1..].iter_mut().zip(table.levels_within(points)) {
-        *skip = [steps.len() as u32, level.len() as u32, 0, 0];
-        steps.extend(level.iter().map(Step::new));
+    deep: bool,
+) -> (Vec<u32>, SkipLayout) {
+    let mut layout = SkipLayout::default();
+    let mut first = 0;
+    for (entry, level) in layout.levels[1..]
+        .iter_mut()
+        .zip(table.levels_within(points))
+    {
+        *entry = [first, level.len() as u32, 0, 0];
+        first += level.len() as u32;
     }
-    (bytemuck::pod_collect_to_vec(&steps), skips)
+
+    let steps = || table.levels_within(points).flatten();
+    let mut words = Vec::with_capacity(steps_size(table, points, deep) / WORD);
+    // The shader indexes four words at a time
+    let start = |words: &Vec<u32>| (words.len() / 4) as u32;
+    words.extend(steps().map(|step| (step.radius_sqr as f32).to_bits()));
+    words.resize(words.len().next_multiple_of(4), 0);
+    layout.maps = start(&words);
+    for step in steps() {
+        words.extend_from_slice(bytemuck::cast_slice(&[step.a.entries(), step.b.entries()]));
+    }
+    if deep {
+        layout.mantissas = start(&words);
+        let mut exponents = Vec::with_capacity(4 * first as usize);
+        for step in steps() {
+            let (a, a_exponent) = split_map(step.a);
+            let (b, b_exponent) = split_map(step.b);
+            let (radius, radius_exponent) = split(step.radius_sqr.sqrt());
+            words.extend_from_slice(bytemuck::cast_slice(&[a, b]));
+            exponents.extend([
+                a_exponent as u32,
+                b_exponent as u32,
+                radius.to_bits(),
+                radius_exponent as u32,
+            ]);
+        }
+        layout.exponents = start(&words);
+        words.append(&mut exponents);
+    }
+    (words, layout)
 }
 
 #[repr(C)]
@@ -285,6 +313,8 @@ pub(super) struct Needs {
     pub(super) max_iterations: usize,
     /// Whether the render uses the skip table
     pub(super) skip: bool,
+    /// Whether offsets start out with a separate exponent
+    pub(super) deep: bool,
     /// Pixels in the largest band
     pub(super) pixels: usize,
 }
@@ -399,20 +429,21 @@ struct Tables {
     /// How many points were uploaded
     len: usize,
     skip: bool,
+    deep: bool,
     points: wgpu::Buffer,
     steps: wgpu::Buffer,
-    /// `Params::skips`
-    skips: [[u32; 4]; MAX_SKIP_LEVELS],
+    skips: SkipLayout,
 }
 
 free_on_drop!(Tables: points, steps);
 
 impl Tables {
     fn new(gpu: &GpuRenderer, needs: &Needs) -> Result<Self, GpuError> {
-        let Needs { orbit, skip, .. } = needs;
+        let Needs {
+            orbit, skip, deep, ..
+        } = needs;
         let device = &gpu.device;
-        let points = orbit.points_within(needs.max_iterations);
-        let len = points.len();
+        let len = orbit.points_within(needs.max_iterations).len();
         let limits = device.limits();
         let limit = limits
             .max_storage_buffer_binding_size
@@ -420,29 +451,20 @@ impl Tables {
         // Bindings may not be empty, but renders that never skip read no step
         let points_to_skip = if *skip { len } else { 0 };
         let steps_size = match orbit.bla() {
-            AnyTable::Complex(table) => steps_size(table, points_to_skip),
-            AnyTable::Matrix(table) => steps_size(table, points_to_skip),
+            AnyTable::Complex(table) => steps_size(table, points_to_skip, *deep),
+            AnyTable::Matrix(table) => steps_size(table, points_to_skip, *deep),
         };
-        let largest = steps_size.max(len * size_of::<OrbitPoint>());
+        let largest = steps_size.max(orbit_size(len, *deep));
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
-        let mut points: Vec<OrbitPoint> = points.iter().map(|&z| OrbitPoint::new(z)).collect();
-        for tiny in orbit.tiny_points_within(needs.max_iterations) {
-            let (z, exponent) = with_shared_exponent(orbit.point(tiny.index));
-            let point = &mut points[tiny.index];
-            *point = OrbitPoint {
-                z: point.z,
-                ..OrbitPoint::new(z)
-            };
-            point.exponent += exponent;
-        }
+        let points = upload_orbit(orbit, needs.max_iterations, *deep);
         let (mut steps, skips) = match orbit.bla() {
-            AnyTable::Complex(table) => upload_steps(table, points_to_skip),
-            AnyTable::Matrix(table) => upload_steps(table, points_to_skip),
+            AnyTable::Complex(table) => upload_steps(table, points_to_skip, *deep),
+            AnyTable::Matrix(table) => upload_steps(table, points_to_skip, *deep),
         };
         if steps.is_empty() {
-            steps.resize(size_of::<Step<[[f32; 2]; 2]>>(), 0);
+            steps.resize(4, 0);
         }
 
         let init = |label, contents: &[u8]| {
@@ -456,8 +478,9 @@ impl Tables {
             orbit: orbit.clone(),
             len,
             skip: *skip,
+            deep: *deep,
             points: init("orbit", bytemuck::cast_slice(&points)),
-            steps: init("bla", &steps),
+            steps: init("bla", bytemuck::cast_slice(&steps)),
             skips,
         })
     }
@@ -466,6 +489,7 @@ impl Tables {
         Arc::ptr_eq(&self.orbit, &needs.orbit)
             && self.len >= needs.orbit.points_within(needs.max_iterations).len()
             && (self.skip || !needs.skip)
+            && (self.deep || !needs.deep)
     }
 }
 

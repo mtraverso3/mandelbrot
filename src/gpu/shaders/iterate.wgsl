@@ -84,11 +84,11 @@ fn iterate(
             level = skip_level(state.m, delta_sqr, params.max_iterations - state.n);
         }
         if level >= 0 {
-            let range = params.skips[level];
-            let skip = bla[range.x + ((state.m - 1u) >> u32(level))];
+            let at = params.skips[level].x + ((state.m - 1u) >> u32(level));
+            let skip = maps_at(params.skip_maps, at);
             let next = apply(skip.a, state.delta) + apply(skip.b, dc);
             if DEEP && needs_exponent(next) {
-                state = store_delta(state, deep_skip(skip, Fx(state.delta, 0), deep_offset(pixel)));
+                state = store_delta(state, deep_skip(deep_maps(at), Fx(state.delta, 0), deep_offset(pixel)));
             } else {
                 state.delta = next;
             }
@@ -106,7 +106,7 @@ fn iterate(
             continue;
         }
 
-        let reference = orbit[state.m].z;
+        let reference = orbit_point(state.m);
         let z = reference + state.delta;
         let norm_sqr = dot(z, z);
         if norm_sqr > ESCAPE_RADIUS_SQR {
@@ -138,7 +138,7 @@ fn iterate(
             state.delta = z;
             state.m = 0u;
         }
-        let start = orbit[state.m].z;
+        let start = orbit_point(state.m);
         let change = 2.0 * mul(start, state.delta) + mul(state.delta, state.delta);
         let next = folded(start, change) + dc;
         if DEEP && needs_exponent(next) {
@@ -200,7 +200,7 @@ fn skip_level(m: u32, delta_sqr: f32, budget: u32) -> i32 {
     for (var level = 1u; level <= aligned; level++) {
         let range = params.skips[level];
         let j = index >> level;
-        if j >= range.y || (1u << level) > budget || delta_sqr >= bla[range.x + j].radius_sqr {
+        if j >= range.y || (1u << level) > budget || delta_sqr >= skip_radius_sqr(range.x + j) {
             break;
         }
         found = i32(level);

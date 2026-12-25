@@ -35,8 +35,14 @@ struct Params {
     outline: vec4<f32>,
     // Each stop's color, then its position in the cycle
     palette: array<vec4<f32>, 32>,
-    // (offset into bla, length) of each level; level k advances 2^k iterations
+    // (first step, steps) of each level of the skip table; level k advances 2^k iterations
     skips: array<vec4<u32>, 32>,
+    // Where the parts of `bla` after the first start
+    skip_maps: u32,
+    skip_mantissas: u32,
+    skip_exponents: u32,
+    // Points in `orbit`
+    orbit_length: u32,
 }
 
 /// One iterate pass of a render.
@@ -51,25 +57,6 @@ struct Unfinished {
     // Enough to take on all of them
     workgroups: atomic<u32>,
     pixels: array<u32>,
-}
-
-// Past f32 range, values are also kept as mantissa * 2^exponent
-struct OrbitPoint {
-    z: vec2<f32>,
-    mantissa: vec2<f32>,
-    exponent: i32,
-}
-
-struct Step {
-    a: Linear,
-    b: Linear,
-    a_mantissa: Linear,
-    b_mantissa: Linear,
-    a_exponent: i32,
-    b_exponent: i32,
-    radius_sqr: f32,
-    radius_mantissa: f32,
-    radius_exponent: i32,
 }
 
 // The derivative is kept as mantissa * 2^exponent to stay within f32 range. So are delta, while delta_exponent is negative, and the contraction.
@@ -100,8 +87,13 @@ const INTERIOR: u32 = 0xffffffffu;
 const UNDECIDED: u32 = 0xfffffffeu;
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> orbit: array<OrbitPoint>;
-@group(0) @binding(2) var<storage, read> bla: array<Step>;
+// The tables hold together what is read together, as most steps need little of an entry. Parts
+// marked deep are only there for DEEP, and keep values past f32 range as mantissa * 2^exponent.
+// Every point, then deep their mantissas, then their exponents in pairs
+@group(0) @binding(1) var<storage, read> orbit: array<vec2<u32>>;
+// Every step's squared radius, four to an element, then their `Maps`, then deep the mantissas of
+// those, then (exponent of a, exponent of b, mantissa of the radius, exponent of the radius)
+@group(0) @binding(2) var<storage, read> bla: array<vec4<u32>>;
 @group(0) @binding(3) var<uniform> slice: Slice;
 @group(0) @binding(4) var<storage, read_write> states: array<State>;
 @group(0) @binding(5) var<storage, read_write> samples: array<Sample>;
@@ -114,4 +106,18 @@ const UNDECIDED: u32 = 0xfffffffeu;
 
 fn mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
     return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+fn orbit_point(m: u32) -> vec2<f32> {
+    return bitcast<vec2<f32>>(orbit[m]);
+}
+
+/// What a skip of `step` multiplies the offset and c's offset by.
+struct Maps {
+    a: Linear,
+    b: Linear,
+}
+
+fn skip_radius_sqr(step: u32) -> f32 {
+    return bitcast<f32>(bla[step >> 2u][step & 3u]);
 }

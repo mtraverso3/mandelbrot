@@ -5,6 +5,12 @@ alias Linear = vec2<f32>;
 
 const ONE: Linear = vec2(1.0, 0.0);
 
+/// The maps of `step` in the part of the skip table that begins at `start`.
+fn maps_at(start: u32, step: u32) -> Maps {
+    let maps = bitcast<vec4<f32>>(bla[start + step]);
+    return Maps(maps.xy, maps.zw);
+}
+
 fn apply(map: Linear, v: vec2<f32>) -> vec2<f32> {
     return mul(map, v);
 }
