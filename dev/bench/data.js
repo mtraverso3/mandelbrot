@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798193800951,
+  "lastUpdate": 1798194372723,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -4698,6 +4698,128 @@ window.BENCHMARK_DATA = {
             "range": "± 1.31",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 179.33 ms, max 183.15 ms, 6 samples; AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "88808c4e74574b3edc436ed3e515f1bbe5cd809c",
+          "message": "Load each file once and retry workers that fail to load\n\nEvery CPU worker fetched its scripts and the wasm again, about 90 requests per\npage load, so loading the page twice in 10 s hit the site's limit of 100. The\nrefused workers then failed with 'Render worker failed: undefined'.\n\nAssets now live under a directory named after their contents and are cached for\ngood, the page compiles the wasm once for all workers, and those only start when\nthere is work for the CPU.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01X4NNUvn3jENEaKRYP6pK7B",
+          "timestamp": "2026-12-25T02:23:46-08:00",
+          "tree_id": "809d75aa5b92cd8995756a73ecd85ce160c95600",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/88808c4e74574b3edc436ed3e515f1bbe5cd809c"
+        },
+        "date": 1798194372028,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 65.02,
+            "range": "± 6.51",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 63.83 ms, max 89.74 ms, 15 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 36.95,
+            "range": "± 0.66",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 36.30 ms, max 39.10 ms, 27 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 857.5,
+            "range": "± 41.18",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 844.34 ms, max 955.92 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 520.64,
+            "range": "± 11.58",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 519.14 ms, max 549.18 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 823.33,
+            "range": "± 8.83",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 803.93 ms, max 829.89 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 555.1,
+            "range": "± 6.25",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 549.82 ms, max 568.22 ms, 5 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 158.23,
+            "range": "± 0.4",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 157.63 ms, max 158.71 ms, 7 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 827.02,
+            "range": "± 7.15",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 813.19 ms, max 829.42 ms, 3 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 611.31,
+            "range": "± 2.88",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 605.77 ms, max 612.33 ms, 3 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 137.6,
+            "range": "± 1.16",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 136.53 ms, max 140.09 ms, 8 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 62.88,
+            "range": "± 1.07",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 62.39 ms, max 66.68 ms, 16 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 102.69,
+            "range": "± 1.1",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 101.03 ms, max 104.43 ms, 10 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 27.93,
+            "range": "± 0.58",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 27.44 ms, max 30.01 ms, 36 samples; INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 188.66,
+            "range": "± 1.38",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 186.78 ms, max 190.53 ms, 6 samples; INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
