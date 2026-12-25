@@ -1,10 +1,11 @@
 //! Following a coarse grid of a view's points, to choose its color bands and iteration limit.
 
+use crate::bands::ColorBands;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::{CONTRACTION_CAP, INTERIOR_CONTRACTION, Progress, ReferenceOrbit};
 use crate::render::{
-    ColorBands, ESCAPE_RADIUS_SQR, Escape, LANES, Outcome, Probe, Renderer,
-    in_main_cardioid_or_bulb, next_limit, probe_points,
+    ESCAPE_RADIUS_SQR, Escape, LANES, Outcome, Probe, Renderer, in_main_cardioid_or_bulb,
+    next_limit, probe_points,
 };
 use crate::{Formula, Viewport};
 use rayon::prelude::*;

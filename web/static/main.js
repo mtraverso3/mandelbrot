@@ -32,7 +32,7 @@ const state = {
     // See `DEFAULT_COLORS`
     colors: DEFAULT_COLORS,
     backend: 'gpu',
-    // [scale, phase] of the colors on screen, which the next render carries on from so points
+    // The color bands on screen, as in bands.js, which the next render carries on from so points
     // keep their colors while zooming; null to choose them afresh
     bands: null,
 };

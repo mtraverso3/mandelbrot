@@ -1,4 +1,4 @@
-use crate::{Coloring, View, bands, options, supersample};
+use crate::{Coloring, View, given_bands, options, supersample};
 use mandelbrot::{
     ColorBands, GpuCanvas, GpuError, GpuRenderer, PackedEscape, RenderOptions, Renderer,
 };
@@ -110,8 +110,8 @@ impl GpuViewer {
         })
     }
 
-    /// Resolves to the `[scale, phase]` to color the view with, carried on from the given
-    /// bands unless they are NaN, or to `undefined` if a later call cancelled it.
+    /// Resolves to the bands to color the view with, carried on from the given ones
+    /// unless there are none, or to `undefined` if a later call cancelled it.
     #[wasm_bindgen(js_name = chooseBands)]
     pub fn choose_bands(
         &self,
@@ -119,10 +119,9 @@ impl GpuViewer {
         width: u32,
         height: u32,
         max_iterations: u32,
-        band_scale: f64,
-        band_phase: f64,
+        bands: &[f64],
     ) -> js_sys::Promise {
-        let bands = bands(band_scale, band_phase);
+        let bands = ColorBands::from_values(bands);
         let view = view.0;
         let opts = RenderOptions {
             width,
@@ -143,7 +142,7 @@ impl GpuViewer {
                 .map_err(js_error)?;
             Ok(renderer.map_or(JsValue::UNDEFINED, |renderer| {
                 let bands = inner.keep(renderer).color_bands();
-                js_sys::Float64Array::from(&[bands.scale, bands.phase][..]).into()
+                js_sys::Float64Array::from(&bands.values()[..]).into()
             }))
         })
     }
@@ -159,16 +158,12 @@ impl GpuViewer {
         height: u32,
         max_iterations: u32,
         coloring: Coloring,
-        band_scale: f64,
-        band_phase: f64,
+        bands: &[f64],
         part: &[u32],
         keep_escapes: bool,
         on_rows: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
-        let bands = ColorBands {
-            scale: band_scale,
-            phase: band_phase,
-        };
+        let bands = given_bands(bands);
         let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let &[left, top, part_width, part_height] = part else {
@@ -215,14 +210,10 @@ impl GpuViewer {
         height: u32,
         max_iterations: u32,
         coloring: Coloring,
-        band_scale: f64,
-        band_phase: f64,
+        bands: &[f64],
         on_drawn: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
-        let bands = ColorBands {
-            scale: band_scale,
-            phase: band_phase,
-        };
+        let bands = given_bands(bands);
         let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let canvas = self.inner.canvas.borrow().clone();
@@ -260,16 +251,12 @@ impl GpuViewer {
         samples: u32,
         max_iterations: u32,
         coloring: Coloring,
-        band_scale: f64,
-        band_phase: f64,
+        bands: &[f64],
         pixels: Vec<u32>,
         round: u32,
         on_pixels: js_sys::Function,
     ) -> js_sys::Promise {
-        let bands = ColorBands {
-            scale: band_scale,
-            phase: band_phase,
-        };
+        let bands = given_bands(bands);
         let view = view.0;
         let opts = options(width, height, max_iterations, coloring.0);
         let samples = samples.max(1);

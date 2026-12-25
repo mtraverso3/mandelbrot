@@ -4,7 +4,8 @@
 //! A pixel takes 64 bits: its smooth iteration count as 24.16 bit fixed point, then 12 bits each
 //! for its distance to the set and for the direction of its normal. The GPU's color pass packs them the same way.
 
-use crate::render::{ColorBands, RenderOptions, Shading};
+use crate::bands::ColorBands;
+use crate::render::{RenderOptions, Shading};
 
 /// The low word holds the count's lowest 8 bits, the distance and the direction, the high word the
 /// rest.
@@ -42,6 +43,12 @@ fn unpack([low, high]: PackedEscape) -> (f64, (f64, f64), f64) {
         unpack_direction(low & 0xfff),
         ((((low >> 12) & 0xfff) as f64 - PIXEL_CODE) / OCTAVE).exp2(),
     )
+}
+
+/// The smooth iteration count of a point that escaped.
+#[cfg(test)]
+pub(crate) fn count(escape: PackedEscape) -> Option<f64> {
+    (escape != PACKED_INTERIOR).then(|| unpack(escape).0)
 }
 
 /// The position along the diamond |x| + |y| = 1, which takes no trigonometry either way.

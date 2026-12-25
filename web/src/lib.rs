@@ -97,17 +97,14 @@ impl Coloring {
     }
 
     /// The uniforms of the shader in `painter.js`, in its order, for a picture `width` pixels wide.
-    pub fn uniforms(self, width: u32, band_scale: f64, band_phase: f64) -> Vec<f32> {
-        let bands = ColorBands {
-            scale: band_scale,
-            phase: band_phase,
-        };
+    pub fn uniforms(self, width: u32, bands: &[f64]) -> Vec<f32> {
+        let bands = given_bands(bands);
         let colors = self.0.shader_colors(bands, width as f64);
         let mut values = vec![
-            colors.inv_band_scale,
-            colors.band_cycle,
-            colors.band_phase,
             colors.stops as f32,
+            0.0,
+            0.0,
+            0.0,
             colors.light[0],
             colors.light[1],
             colors.ambient_light,
@@ -116,13 +113,20 @@ impl Coloring {
         values.extend(colors.interior);
         values.extend(colors.outline);
         values.extend(colors.palette.as_flattened());
+        values.extend(colors.bands.as_flattened());
         values
     }
 }
 
-/// Bands to carry on from, or none (NaN) to choose them afresh.
-fn bands(scale: f64, phase: f64) -> Option<ColorBands> {
-    (!scale.is_nan()).then_some(ColorBands { scale, phase })
+/// Bands that a render chose or `validBands` allows.
+fn given_bands(values: &[f64]) -> ColorBands {
+    ColorBands::from_values(values).expect("valid color bands")
+}
+
+/// Whether `values` are color bands as renders choose them.
+#[wasm_bindgen(js_name = validBands)]
+pub fn valid_bands(values: &[f64]) -> bool {
+    ColorBands::from_values(values).is_some()
 }
 
 /// `[center_x, center_y, zoom]`
@@ -134,8 +138,8 @@ fn to_strings(view: &Viewport) -> Vec<String> {
     ]
 }
 
-/// Chooses the color bands of a view, carried on from the given ones unless they are NaN, and
-/// its iteration limit too unless given one: `[iterations, scale, phase]`. [`sample`] shares
+/// Chooses the color bands of a view, carried on from the given ones unless there are none,
+/// and its iteration limit too unless given one: `[iterations, ...bands]`. [`sample`] shares
 /// the same work out between workers.
 #[wasm_bindgen(js_name = setUp)]
 pub fn set_up(
@@ -143,11 +147,10 @@ pub fn set_up(
     width: u32,
     height: u32,
     max_iterations: Option<u32>,
-    band_scale: f64,
-    band_phase: f64,
+    bands: &[f64],
 ) -> Vec<f64> {
     let view = view.0;
-    let bands = bands(band_scale, band_phase);
+    let bands = ColorBands::from_values(bands);
     let mut opts = RenderOptions {
         width,
         height,
@@ -164,7 +167,7 @@ pub fn set_up(
         let bands = renderer.color_bands();
         let iterations = renderer.max_iterations() as f64;
         *last = Some(renderer);
-        vec![iterations, bands.scale, bands.phase]
+        [vec![iterations], bands.values()].concat()
     })
 }
 
@@ -234,9 +237,9 @@ pub fn sample(
     values
 }
 
-/// Chooses color bands, carried on from the given ones unless they are NaN, from the escapes
-/// that all parts of [`sample`] found: `[scale, phase, limit]`, with the next iteration limit to
-/// try when choosing one, or 0 to settle for this one.
+/// Chooses color bands, carried on from the given ones unless there are none, from the
+/// escapes that all parts of [`sample`] found: `[limit, ...bands]`, with the next iteration limit
+/// to try when choosing one, or 0 to settle for this one.
 #[wasm_bindgen(js_name = chooseBands)]
 pub fn choose_bands(
     view: View,
@@ -244,8 +247,7 @@ pub fn choose_bands(
     undecided: usize,
     total: usize,
     escapes: Vec<f64>,
-    band_scale: f64,
-    band_phase: f64,
+    bands: &[f64],
 ) -> Vec<f64> {
     let view = view.0;
     let tally = Tally {
@@ -253,9 +255,9 @@ pub fn choose_bands(
         undecided,
         total,
     };
-    let bands = bands(band_scale, band_phase);
+    let bands = ColorBands::from_values(bands);
     let (bands, higher) = tally.choose(&view, max_iterations as usize, bands);
-    vec![bands.scale, bands.phase, higher.unwrap_or(0) as f64]
+    [vec![higher.unwrap_or(0) as f64], bands.values()].concat()
 }
 
 fn copy_points(points: &js_sys::Float64Array) -> Vec<(f64, f64)> {
@@ -329,15 +331,11 @@ pub fn render_rows_rgba(
     coloring: Coloring,
     first_row: u32,
     row_count: u32,
-    band_scale: f64,
-    band_phase: f64,
+    bands: &[f64],
 ) -> Vec<u8> {
     let view = view.0;
     let opts = options(width, height, max_iterations, coloring.0);
-    let bands = ColorBands {
-        scale: band_scale,
-        phase: band_phase,
-    };
+    let bands = given_bands(bands);
     LAST.with_borrow_mut(|last| {
         let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
         let row_count = row_count.min(height.saturating_sub(first_row));
@@ -367,8 +365,7 @@ pub fn render_escapes(
     first_row: u32,
     column_count: u32,
     row_count: u32,
-    band_scale: f64,
-    band_phase: f64,
+    bands: &[f64],
 ) -> Vec<u32> {
     let view = view.0;
     let shading = if track_derivative {
@@ -383,10 +380,7 @@ pub fn render_escapes(
         shading,
         ..RenderOptions::default()
     };
-    let bands = ColorBands {
-        scale: band_scale,
-        phase: band_phase,
-    };
+    let bands = given_bands(bands);
     LAST.with_borrow_mut(|last| {
         let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
         let part = renderer.cropped(first_column, first_row, column_count, row_count);
@@ -400,17 +394,8 @@ pub fn render_escapes(
 
 /// Colors escapes from `renderEscapes`, of a picture `width` pixels wide, as RGBA.
 #[wasm_bindgen]
-pub fn recolor(
-    escapes: &[u32],
-    width: u32,
-    coloring: Coloring,
-    band_scale: f64,
-    band_phase: f64,
-) -> Vec<u8> {
-    let bands = ColorBands {
-        scale: band_scale,
-        phase: band_phase,
-    };
+pub fn recolor(escapes: &[u32], width: u32, coloring: Coloring, bands: &[f64]) -> Vec<u8> {
+    let bands = given_bands(bands);
     let (escapes, _) = escapes.as_chunks();
     let opts = options(width, 0, 0, coloring.0);
     mandelbrot::recolor(escapes, bands, &opts)
@@ -427,16 +412,12 @@ pub fn render_pixels(
     coloring: Coloring,
     pixels: Vec<u32>,
     round: u32,
-    band_scale: f64,
-    band_phase: f64,
+    bands: &[f64],
 ) -> Vec<u8> {
     let view = view.0;
     let opts = options(width, height, max_iterations, coloring.0);
     let samples = samples.max(1);
-    let bands = ColorBands {
-        scale: band_scale,
-        phase: band_phase,
-    };
+    let bands = given_bands(bands);
     LAST.with_borrow_mut(|last| {
         let renderer = Renderer::with_bands(&view, &opts, last.as_ref(), bands);
         let points: Vec<_> = supersample::points(&pixels, width, samples, round).collect();

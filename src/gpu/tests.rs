@@ -1,7 +1,8 @@
 use super::*;
+use crate::bands::ColorBands;
 use crate::deep::minibrot_near_the_tip;
 use crate::perturbation::DEEP_FOLDED;
-use crate::recolor::PACKED_INTERIOR;
+use crate::recolor::{PACKED_INTERIOR, count};
 use crate::render::colorings;
 use crate::{Formula, RenderOptions, Shading, Viewport, Zoom, preset, render};
 
@@ -532,11 +533,11 @@ fn bands_probed_on_the_gpu_are_close_to_the_cpu() {
             ..RenderOptions::default()
         };
         let on_gpu = pollster::block_on(gpu.continuing(&view, &opts, None, None, || false));
-        let actual = on_gpu.unwrap().unwrap().color_bands();
-        let expected = Renderer::new(&view, &opts).color_bands();
+        let actual = on_gpu.unwrap().unwrap().color_bands().values();
+        let expected = Renderer::new(&view, &opts).color_bands().values();
         eprintln!("zoom {}: {actual:?}, on the CPU {expected:?}", view.zoom);
-        assert!((actual.scale / expected.scale - 1.0).abs() < 0.05);
-        assert!((actual.phase - expected.phase).abs() < max_shift);
+        assert!((actual[0] / expected[0] - 1.0).abs() < 0.05);
+        assert!((actual[1] - expected[1]).abs() < max_shift);
     }
 }
 
@@ -746,11 +747,33 @@ fn recolored_escapes_match_a_fresh_render() {
         let escaped = escapes.iter().filter(|&&e| e != PACKED_INTERIOR).count();
         assert!(escaped * 4 > escapes.len(), "zoom {}", view.zoom);
 
-        for opts in colorings(opts) {
-            let fresh = gpu.render(&view, &opts).unwrap();
-            let recolored = crate::recolor(&escapes, renderer.color_bands(), &opts);
-            for (i, (a, b)) in fresh.pixels().zip(recolored.chunks(4)).enumerate() {
-                let close = a.0.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
+        let mut counts: Vec<_> = escapes.iter().filter_map(|&e| count(e)).collect();
+        counts.sort_by(f64::total_cmp);
+        let (low, high) = (counts[counts.len() / 3], counts[counts.len() * 2 / 3]);
+        let mut bent = renderer.color_bands().values();
+        bent.extend([
+            low.floor(),
+            bent[0] * 3.0,
+            high.floor() + 1.0,
+            bent[0] / 2.0,
+        ]);
+        let bent = ColorBands::from_values(&bent).unwrap();
+        let every_bands = [renderer.color_bands(), bent];
+        for (opts, bands) in colorings(opts)
+            .into_iter()
+            .flat_map(|opts| every_bands.map(|bands| (opts, bands)))
+        {
+            let renderer = Renderer::for_gpu(&view, &opts, Some(&renderer), bands);
+            let mut fresh = Vec::new();
+            let finished = pollster::block_on(gpu.render_rows(
+                &renderer,
+                || false,
+                |_, rows| fresh.extend_from_slice(rows),
+            ));
+            assert!(finished.unwrap());
+            let recolored = crate::recolor(&escapes, bands, &opts);
+            for (i, (a, b)) in fresh.chunks(4).zip(recolored.chunks(4)).enumerate() {
+                let close = a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
                 assert!(
                     close,
                     "pixel {i} at zoom {}, {}, {:?}: {a:?}, {b:?}",

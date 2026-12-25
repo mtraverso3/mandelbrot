@@ -1,3 +1,4 @@
+mod bands;
 mod bla;
 mod color;
 mod coordinate;
@@ -15,6 +16,7 @@ mod resample;
 mod scaled;
 mod zoom;
 
+pub use bands::ColorBands;
 pub use color::{
     Light, MAX_STOPS, Outline, Palette, ParsePaletteError, ShaderColors, Stop, parse_color,
 };
@@ -30,8 +32,8 @@ pub use perturbation::{ReferenceOrbit, TinyPoint};
 pub use probe::{Samples, Tally};
 pub use recolor::{PackedEscape, recolor};
 pub use render::{
-    ColorBands, MAX_AUTO_ITERATIONS, MAX_ZOOM, PERTURBATION_ZOOM, RenderOptions, Renderer, Shading,
-    Viewport, auto_iterations, render, render_rows,
+    MAX_AUTO_ITERATIONS, MAX_ZOOM, PERTURBATION_ZOOM, RenderOptions, Renderer, Shading, Viewport,
+    auto_iterations, render, render_rows,
 };
 pub use resample::resize_lanczos3;
 pub use scaled::Scaled;
