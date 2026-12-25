@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798197117777,
+  "lastUpdate": 1798197398311,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -5796,6 +5796,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.7",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 128.71 ms, max 130.85 ms, 8 samples; AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "0736df87069153cf164ccef71bbe63c959d23eaa",
+          "message": "Offer the other fractals on the page\n\nThe location list groups whole fractals and places, among them two in the\nBurning Ship. Links name the fractal, unless it is the Mandelbrot set, so\nexisting links stay the same. The search for minibrots is hidden where it\ndoes not work.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T03:14:12-08:00",
+          "tree_id": "857d6c6b38ce7e73c612b076e832215e5942000c",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/0736df87069153cf164ccef71bbe63c959d23eaa"
+        },
+        "date": 1798197397878,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 52.15,
+            "range": "± 3.47",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 50.02 ms, max 62.80 ms, 19 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 48.67,
+            "range": "± 0.74",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 48.44 ms, max 52.00 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 675.41,
+            "range": "± 1.58",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 673.26 ms, max 677.01 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 770.47,
+            "range": "± 27.86",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 769.33 ms, max 839.68 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 646.15,
+            "range": "± 7.19",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 629.84 ms, max 650.58 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 444.29,
+            "range": "± 4.74",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 432.28 ms, max 444.64 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 120.59,
+            "range": "± 0.43",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 120.34 ms, max 121.63 ms, 9 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 640.44,
+            "range": "± 1.47",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 638.56 ms, max 642.15 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 492.9,
+            "range": "± 0.71",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 492.19 ms, max 493.93 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 120.58,
+            "range": "± 1.04",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 119.22 ms, max 123.03 ms, 9 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.63,
+            "range": "± 0.73",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.49 ms, max 49.30 ms, 22 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 83.29,
+            "range": "± 1.17",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 82.51 ms, max 86.39 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 10.35,
+            "range": "± 0.3",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 9.99 ms, max 11.48 ms, 50 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 97.99,
+            "range": "± 0.6",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 96.57 ms, max 98.42 ms, 11 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
