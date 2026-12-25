@@ -10,9 +10,10 @@ export function createScreen(canvas) {
     // The last finished render, then the latest frames of views on the move since
     let frames = [];
 
-    // Makes what is on the canvas the finished render of `view`
+    // Makes what is on the canvas the finished render of `view`, returning its frame
     function keep(view, bands = null) {
         frames = [{ canvas: copyOf(canvas), view, bands }];
+        return frames[0];
     }
 
     function copyOf(source) {

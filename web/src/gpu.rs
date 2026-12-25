@@ -145,8 +145,8 @@ impl GpuViewer {
         }))
     }
 
-    /// Calls `on_rows(firstRow, rgba, escapes)` for each band as it
-    /// finishes, where `escapes` is what `recolor` takes, or undefined without `keep_escapes`.
+    /// Renders `part`, the `[left, top, width, height]` to draw of the whole picture. Calls
+    /// `on_rows(firstRow, rgba, escapes)` for each band of it as it finishes, where `escapes` is what `recolor` takes, or undefined without `keep_escapes`.
     /// Resolves to whether the render finished, rather than being cancelled by a later one.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -161,6 +161,7 @@ impl GpuViewer {
         palette: &str,
         band_scale: f64,
         band_phase: f64,
+        part: &[u32],
         keep_escapes: bool,
         on_rows: js_sys::Function,
     ) -> Result<js_sys::Promise, JsError> {
@@ -170,12 +171,16 @@ impl GpuViewer {
         };
         let view = viewport(center_x, center_y, zoom)?;
         let opts = options(width, height, max_iterations, normal_shading, palette);
+        let &[left, top, part_width, part_height] = part else {
+            return Err(JsError::new("a part has four numbers"));
+        };
         self.cancel();
         let inner = self.inner.clone();
         let generation = inner.generation.get();
         Ok(wasm_bindgen_futures::future_to_promise(async move {
             let renderer = Renderer::for_gpu(&view, &opts, inner.last().as_deref(), bands);
             let renderer = inner.keep(renderer);
+            let renderer = renderer.cropped(left, top, part_width, part_height);
             let cancelled = || inner.generation.get() != generation;
             let pass_on = |first_row: u32, rgba: &[u8], escapes: JsValue| {
                 let rgba = js_sys::Uint8Array::from(rgba);

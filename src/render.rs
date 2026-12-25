@@ -406,6 +406,24 @@ impl Renderer {
             .collect()
     }
 
+    /// Renders only part of this one's picture: `width` by `height` pixels from (`left`, `top`).
+    pub fn cropped(&self, left: u32, top: u32, width: u32, height: u32) -> Self {
+        let mut frame = self.frame.clone();
+        frame.left -= left as f64;
+        frame.top -= top as f64;
+        Self {
+            view: self.view.clone(),
+            opts: RenderOptions {
+                width,
+                height,
+                ..self.opts
+            },
+            frame,
+            orbit: self.orbit.clone(),
+            probe: None,
+        }
+    }
+
     pub fn color_bands(&self) -> ColorBands {
         self.frame.bands
     }
@@ -640,6 +658,7 @@ fn zoom_band_scale(zoom: f64) -> f64 {
 }
 
 /// Maps pixels to offsets from the reference point, or from the view's center without one.
+#[derive(Clone)]
 struct Frame {
     left: f64,
     top: f64,
@@ -1045,6 +1064,26 @@ mod tests {
             stitched.extend(band);
         }
         assert_eq!(stitched, full.into_raw());
+    }
+
+    #[test]
+    fn cropped_renders_match_that_part_of_the_picture() {
+        for zoom in [150.0, 1e12] {
+            let view = Viewport {
+                zoom,
+                ..crate::preset("spirals").unwrap()
+            };
+            let opts = RenderOptions {
+                width: 64,
+                height: 48,
+                ..RenderOptions::default()
+            };
+            let renderer = Renderer::new(&view, &opts);
+            let whole = renderer.render();
+            let part = renderer.cropped(41, 7, 16, 30).render();
+            let expected = image::imageops::crop_imm(&whole, 41, 7, 16, 30).to_image();
+            assert!(part == expected, "zoom {zoom}");
+        }
     }
 
     #[test]
