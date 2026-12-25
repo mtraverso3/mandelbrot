@@ -5,6 +5,7 @@ import { DEFAULT_COLORS } from './colors.js';
 import { createCycle } from './cycle.js';
 import { findMinibrot as searchMinibrot } from './finder.js';
 import { CLICK_ZOOM, setupInput } from './input.js';
+import { createJulia } from './julia.js';
 import { createMotion } from './motion.js';
 import * as panel from './panel.js';
 import { setupPlaces } from './places.js';
@@ -78,6 +79,20 @@ const motion = createMotion({
     lastRenderSeconds: renderer.lastRenderSeconds,
     onSettled: render,
 });
+
+const julia = createJulia(document.querySelector('#julia canvas'), {
+    canvas,
+    view: () => state.view,
+    colors: () => state.colors,
+});
+
+function toggleJulia() {
+    julia.show(!julia.shown);
+    panel.showJulia(julia.shown);
+    try {
+        localStorage.setItem('julia', String(julia.shown));
+    } catch {}
+}
 
 const cycle = createCycle({
     speed: () => state.colors.cycling,
@@ -295,7 +310,7 @@ async function main() {
     history.replaceState(null, '', url.hash(state));
 
     panel.setupControls(state, {
-        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot, copyLink,
+        writeUrl, goToPreset, zoomOut, render, resize, toggleAutoZoom, findMinibrot, copyLink, toggleJulia,
         setColors, setDensity, setCycling,
         exportImage: renderer.exportImage,
     });
@@ -303,7 +318,7 @@ async function main() {
     setupResize();
     setupInput(canvas, {
         view: () => state.view,
-        navigate, goToPreset, autoZoom, toggleAutoZoom, findMinibrot,
+        navigate, goToPreset, autoZoom, toggleAutoZoom, findMinibrot, toggleJulia,
         move, writeUrl,
     });
     await renderer.start();
@@ -312,6 +327,9 @@ async function main() {
     updateControls();
     render();
     cycle.start();
+    try {
+        if (localStorage.getItem('julia') === 'true') toggleJulia();
+    } catch {}
 }
 
 main();

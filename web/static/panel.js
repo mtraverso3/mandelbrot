@@ -93,6 +93,8 @@ export function showSearch(state) {
     if (state === 'nothing') setTimeout(() => showSearch('done'), NOTE_MS);
 }
 
+export const showJulia = (shown) => $('toggle-julia').setAttribute('aria-pressed', String(shown));
+
 export function showCopied() {
     $('copy-link').textContent = 'Copied';
     setTimeout(() => {
@@ -120,7 +122,7 @@ function setPanelCollapsed(collapsed) {
 /**
  * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
  * `goToPreset()`, `zoomOut()`, `render()`, `resize()`, `exportImage(scale)`,
- * `toggleAutoZoom()`, `findMinibrot()`, `copyLink()`, and what `setupColorControls` takes.
+ * `toggleAutoZoom()`, `findMinibrot()`, `copyLink()`, `toggleJulia()`, and what `setupColorControls` takes.
  */
 export function setupControls(state, host) {
     const presetSelect = $('preset');
@@ -176,6 +178,7 @@ export function setupControls(state, host) {
     $('zoom-out').addEventListener('click', () => host.zoomOut());
     $('reset').addEventListener('click', () => host.goToPreset());
     $('download').addEventListener('click', () => host.exportImage(Number($('export-scale').value)));
+    $('toggle-julia').addEventListener('click', () => host.toggleJulia());
     $('copy-link').addEventListener('click', () => host.copyLink());
     $('find-minibrot').addEventListener('click', () => host.findMinibrot());
     $('autozoom').addEventListener('click', () => host.toggleAutoZoom());

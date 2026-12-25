@@ -328,6 +328,37 @@ input[type="color"] {
     font-size: 12px;
 }
 
+#julia {
+    position: fixed;
+    right: 12px;
+    bottom: 40px;
+    width: min(220px, 34vw);
+    margin: 0;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #000;
+    pointer-events: none;
+}
+
+#julia canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+}
+
+#julia figcaption {
+    position: absolute;
+    left: 8px;
+    bottom: 5px;
+    font-size: 11px;
+    text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+button[aria-pressed="true"] {
+    border-color: var(--accent);
+}
+
 .links {
     position: fixed;
     bottom: 10px;
