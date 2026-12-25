@@ -35,20 +35,20 @@ pub(crate) fn pack(smooth_iterations: f64, normal: (f64, f64), distance: f64) ->
     [bits as u32, (bits >> 32) as u32]
 }
 
-/// The smooth iteration count, normal and distance.
-fn unpack([low, high]: PackedEscape) -> (f64, (f64, f64), f64) {
+/// The smooth iteration count.
+fn unpack_count([low, high]: PackedEscape) -> f64 {
     let count = ((high as u64) << 8) | (low >> 24) as u64;
-    (
-        count as f64 / COUNT_UNIT - COUNT_BIAS,
-        unpack_direction(low & 0xfff),
-        ((((low >> 12) & 0xfff) as f64 - PIXEL_CODE) / OCTAVE).exp2(),
-    )
+    count as f64 / COUNT_UNIT - COUNT_BIAS
+}
+
+fn unpack_distance([low, _]: PackedEscape) -> f64 {
+    ((((low >> 12) & 0xfff) as f64 - PIXEL_CODE) / OCTAVE).exp2()
 }
 
 /// The smooth iteration count of a point that escaped.
 #[cfg(test)]
 pub(crate) fn count(escape: PackedEscape) -> Option<f64> {
-    (escape != PACKED_INTERIOR).then(|| unpack(escape).0)
+    (escape != PACKED_INTERIOR).then(|| unpack_count(escape))
 }
 
 /// The position along the diamond |x| + |y| = 1, which takes no trigonometry either way.
@@ -58,8 +58,8 @@ fn pack_direction((x, y): (f64, f64)) -> u32 {
     (turn * QUARTER).round() as i32 as u32 & 0xfff
 }
 
-fn unpack_direction(packed: u32) -> (f64, f64) {
-    let turn = ((packed << 20) as i32 >> 20) as f64 / QUARTER;
+fn unpack_direction([low, _]: PackedEscape) -> (f64, f64) {
+    let turn = (((low & 0xfff) << 20) as i32 >> 20) as f64 / QUARTER;
     let x = 1.0 - turn.abs();
     let y = turn.abs().min(2.0 - turn.abs()).copysign(turn);
     let scale = 1.0 / (x * x + y * y).sqrt();
@@ -91,13 +91,12 @@ fn recolor_with<const NORMAL: bool, const OUTLINE: bool>(
     for (pixel, &escape) in pixels.iter_mut().zip(escapes) {
         let mut rgb = opts.interior;
         if escape != PACKED_INTERIOR {
-            let (smooth_iterations, normal, distance) = unpack(escape);
-            rgb = opts.palette.color(bands.position(smooth_iterations));
+            rgb = opts.palette.color(bands.position(unpack_count(escape)));
             if NORMAL {
-                rgb = shader.shade(rgb, normal);
+                rgb = shader.shade(rgb, unpack_direction(escape));
             }
             if OUTLINE {
-                rgb = opts.outline.fade(rgb, distance, reach);
+                rgb = opts.outline.fade(rgb, unpack_distance(escape), reach);
             }
         }
         pixel[..3].copy_from_slice(&rgb.0);
@@ -114,7 +113,7 @@ mod tests {
     #[test]
     fn packing_keeps_counts_precise_up_to_ten_million() {
         for smooth in [-9.5, 0.0, 1.25, 1234.567891, 9_999_999.123456] {
-            let (unpacked, ..) = unpack(pack(smooth, (1.0, 0.0), 1.0));
+            let unpacked = unpack_count(pack(smooth, (1.0, 0.0), 1.0));
             assert!((unpacked - smooth).abs() <= 1.0 / COUNT_UNIT, "{smooth}");
         }
     }
@@ -123,14 +122,14 @@ mod tests {
     fn packing_keeps_directions() {
         for i in 0..1000 {
             let (y, x) = (i as f64 * std::f64::consts::TAU / 1000.0).sin_cos();
-            let (_, (ux, uy), _) = unpack(pack(5.0, (x, y), 1.0));
+            let (ux, uy) = unpack_direction(pack(5.0, (x, y), 1.0));
             assert!((ux - x).hypot(uy - y) < 1e-3, "({x}, {y}): ({ux}, {uy})");
         }
     }
 
     #[test]
     fn packing_keeps_distances() {
-        let distance = |pixels| unpack(pack(5.0, (0.6, -0.8), pixels)).2;
+        let distance = |pixels| unpack_distance(pack(5.0, (0.6, -0.8), pixels));
         for pixels in [0.004, 0.1, 1.0, 1.7, 200.0] {
             assert!((distance(pixels) / pixels - 1.0).abs() < 2e-3, "{pixels}");
         }

@@ -3,6 +3,7 @@ mod bla;
 mod color;
 mod coordinate;
 mod deep;
+mod fill;
 mod formula;
 #[cfg(feature = "gpu")]
 mod gpu;
