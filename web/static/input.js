@@ -3,6 +3,8 @@ import { offsetFromCenter, pixelSize, zoomAt, zoomToRect } from './view.js';
 
 export const CLICK_ZOOM = 2;
 const DRAG_THRESHOLD = 5;
+// Whether dragging from this `pointerdown` draws a box to zoom into, instead of panning
+const drawsBox = (event) => event.pointerType !== 'touch' && event.shiftKey;
 const WHEEL_ZOOM_PER_PIXEL = 1.0025;
 // Wheel events further apart are separate zooms in the browser history
 const WHEEL_GAP_MS = 150;
@@ -18,8 +20,9 @@ const HELD_ZOOM = 2 ** (1 / 8);
  * and `writeUrl(push)`.
  */
 export function setupInput(canvas, host) {
-    setupPointer(canvas, host);
-    setupTouch(canvas, host);
+    setupBox(canvas, host);
+    setupGestures(canvas, host);
+    setupWheel(canvas, host);
     setupKeyboard(canvas, host);
 }
 
@@ -51,7 +54,16 @@ function selectionRect(canvas, start, current) {
     };
 }
 
-function setupPointer(canvas, host) {
+// Steers the automatic zoom towards a clicked point, or zooms in there, or out with Shift
+function click(canvas, host, { px, py }, event) {
+    if (host.autoZoom.active) {
+        host.autoZoom.retarget(px, py);
+    } else {
+        host.navigate(zoomAt(host.view(), canvas, px, py, event.shiftKey ? 1 / CLICK_ZOOM : CLICK_ZOOM));
+    }
+}
+
+function setupBox(canvas, host) {
     const selection = document.getElementById('selection');
     let drag = null;
 
@@ -61,7 +73,7 @@ function setupPointer(canvas, host) {
     };
 
     canvas.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0 || event.pointerType === 'touch') return;
+        if (event.button !== 0 || !drawsBox(event)) return;
         canvas.setPointerCapture(event.pointerId);
         drag = { start: { x: event.clientX, y: event.clientY }, rect: null };
     });
@@ -90,22 +102,18 @@ function setupPointer(canvas, host) {
             const center = clientToCanvas(canvas, rect.left + rect.width / 2, rect.top + rect.height / 2);
             const factor = canvas.getBoundingClientRect().width / rect.width;
             host.navigate(zoomToRect(host.view(), canvas, center.px, center.py, factor));
-        } else if (host.autoZoom.active) {
-            const { px, py } = clientToCanvas(canvas, start.x, start.y);
-            host.autoZoom.retarget(px, py);
         } else {
-            const { px, py } = clientToCanvas(canvas, start.x, start.y);
-            host.navigate(zoomAt(host.view(), canvas, px, py, event.shiftKey ? 1 / CLICK_ZOOM : CLICK_ZOOM));
+            click(canvas, host, clientToCanvas(canvas, start.x, start.y), event);
         }
     });
 
-    canvas.addEventListener('pointercancel', (event) => {
-        if (event.pointerType !== 'touch') endDrag();
-    });
+    canvas.addEventListener('pointercancel', endDrag);
     window.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') endDrag();
     });
+}
 
+function setupWheel(canvas, host) {
     canvas.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         const { px, py } = clientToCanvas(canvas, event.clientX, event.clientY);
@@ -126,8 +134,8 @@ function setupPointer(canvas, host) {
     }, { passive: false });
 }
 
-// One finger pans and two pinch; the view follows the fingers
-function setupTouch(canvas, host) {
+// The mouse or one finger pans and two fingers pinch, with the view following them
+function setupGestures(canvas, host) {
     const touches = new Map();
     let gesture = null;
 
@@ -145,7 +153,7 @@ function setupTouch(canvas, host) {
     });
 
     canvas.addEventListener('pointerdown', (event) => {
-        if (event.pointerType !== 'touch') return;
+        if (event.button !== 0 || drawsBox(event)) return;
         canvas.setPointerCapture(event.pointerId);
         if (touches.size === 0) gesture = null;
         touches.set(event.pointerId, at(event));
@@ -163,6 +171,7 @@ function setupTouch(canvas, host) {
             return;
         }
         gesture.moved = true;
+        canvas.classList.add('panning');
 
         let view = gesture.view;
         if (ids.length === 2) {
@@ -182,15 +191,12 @@ function setupTouch(canvas, host) {
             restart();
             return;
         }
+        canvas.classList.remove('panning');
         if (gesture.moved) {
             host.writeUrl(true);
         } else if (event.type === 'pointerup') {
-            const point = gesture.start.get(event.pointerId);
-            if (host.autoZoom.active) {
-                host.autoZoom.retarget(point.x, point.y);
-            } else {
-                host.navigate(zoomAt(host.view(), canvas, point.x, point.y, CLICK_ZOOM));
-            }
+            const { x, y } = gesture.start.get(event.pointerId);
+            click(canvas, host, { px: x, py: y }, event);
         }
     };
     canvas.addEventListener('pointerup', lift);
