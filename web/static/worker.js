@@ -1,7 +1,7 @@
 import { toColoring, tracksDerivative } from './colors.js';
 import init, { lastOrbit, recolor, renderEscapes, renderPixels, renderRows, setUp, shareOrbit } from './mandelbrot_web.js';
 
-const ready = init();
+let ready = null;
 
 // Rejections alone never reach the page's `onerror`
 self.onunhandledrejection = ({ reason }) => {
@@ -9,6 +9,14 @@ self.onunhandledrejection = ({ reason }) => {
 };
 
 self.onmessage = async ({ data: task }) => {
+    // The page may pass on the code it compiled, which saves fetching it here
+    if (task.kind === 'start') {
+        ready = init({ module_or_path: task.module });
+        await ready;
+        self.postMessage({ kind: 'started' });
+        return;
+    }
+    ready ??= init();
     await ready;
     const { view, width, height, iterations, colors, bands } = task;
     if (task.kind === 'setup') {

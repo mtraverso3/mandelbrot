@@ -59,7 +59,7 @@ async function plan(state, width, height, onProgress, signal) {
     const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
     const setUp = (task) => new Promise((resolve, reject) => {
         worker.onmessage = ({ data }) => resolve(data);
-        worker.onerror = (event) => reject(new Error(event.message));
+        worker.onerror = (event) => reject(new Error(event.message || 'the renderer did not load'));
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         worker.postMessage(task);
     });

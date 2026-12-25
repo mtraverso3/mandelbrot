@@ -23,12 +23,24 @@ const GPU_ARGS = [
 ];
 
 export async function startViewer({ gpu }) {
+    // The paths requested so far, and a test for paths to refuse as a rate limit does
+    const requests = [];
+    let refuses = () => false;
     const server = createServer(async (request, response) => {
         const path = normalize(new URL(request.url, 'http://localhost').pathname);
+        requests.push(path);
+        if (refuses(path)) {
+            response.writeHead(429).end();
+            return;
+        }
         const file = join(DIST, path === '/' ? 'index.html' : path);
         try {
             const body = await readFile(file);
-            response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+            response.writeHead(200, {
+                'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+                // As in the _headers file that build.sh writes
+                'cache-control': path.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache',
+            });
             response.end(body);
         } catch {
             response.writeHead(404).end();
@@ -39,6 +51,10 @@ export async function startViewer({ gpu }) {
     const url = `http://localhost:${server.address().port}/`;
 
     return {
+        requests,
+        refuse(test) {
+            refuses = test;
+        },
         async open(hash = '', { antialias = '1', smallGpu = false } = {}) {
             const page = await browser.newPage({ viewport: { width: 240, height: 160 } });
             page.errors = [];

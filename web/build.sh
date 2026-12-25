@@ -34,7 +34,17 @@ fi
 
 cp web/static/* "$OUT/"
 
-size=$(wc -c < "$OUT/mandelbrot_web_bg.wasm")
+# Everything the page loads goes into a directory named after its contents, so browsers can keep
+# it without asking again. Otherwise every worker asks for its scripts, and loading the page a
+# few times runs into the site's rate limit.
+VERSION=$(cd "$OUT" && sha256sum -- * | sha256sum | cut -c1-12)
+mkdir -p "$OUT/assets/$VERSION"
+mv "$OUT"/*.js "$OUT"/*.css "$OUT"/*.wasm "$OUT/assets/$VERSION/"
+sed -i.bak -E "s#(href|src)=\"([a-z0-9_-]+\.(js|css))\"#\1=\"assets/$VERSION/\2\"#" "$OUT/index.html"
+rm "$OUT/index.html.bak"
+printf '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n' > "$OUT/_headers"
+
+size=$(wc -c < "$OUT/assets/$VERSION/mandelbrot_web_bg.wasm")
 echo "mandelbrot_web_bg.wasm: $((size / 1024)) KiB"
 if [ "$size" -gt "$MAX_BYTES" ]; then
     echo "error: wasm is over Cloudflare's 25 MiB asset limit" >&2

@@ -3,12 +3,16 @@ import { toColoring, tracksDerivative } from './colors.js';
 import { difference, recolor as recolorEscapes, refinePixels } from './mandelbrot_web.js';
 import { createPainter } from './painter.js';
 import { formatZoom, pixelSize, shorten } from './view.js';
+import { compileWasm } from './wasm.js';
 
 const PREVIEW_DIVISOR = 4;
 const BAND_PIXELS = 1 << 16;
 // Enough bands for every worker even in small renders, which are often the slow ones
 const BANDS_PER_WORKER = 4;
 const GPU_START_TIMEOUT_MS = 5000;
+const WORKER_COUNT = Math.min(navigator.hardwareConcurrency || 4, 16);
+// Waits before loading a worker again, long enough in all to outlast the site's 10 s rate limit
+const WORKER_RETRY_MS = [1000, 3000, 8000];
 // Renders that finish sooner go straight to full resolution without flashing the preview
 const PREVIEW_DELAY_MS = 150;
 // In pixels, for pans to count as whole ones
@@ -46,7 +50,9 @@ function toSrgb(v) {
  */
 export function createRenderer(state, screen, host) {
     const { canvas, context: ctx } = screen;
-    const workers = [];
+    const workers = new Set();
+    let startedWorkers = false;
+    let missingWorkers = 0;
     const idle = [];
     let queue = [];
     let generation = 0;
@@ -64,15 +70,41 @@ export function createRenderer(state, screen, host) {
     let last = null;
     const painter = createPainter();
 
+    // Only once there is work for them, as the GPU usually does it all
     function startWorkers() {
-        const count = Math.min(navigator.hardwareConcurrency || 4, 16);
-        for (let i = 0; i < count; i++) {
-            const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
-            worker.onmessage = ({ data }) => onBand(worker, data);
-            worker.onerror = (event) => host.onError(`Render worker failed: ${event.message}`);
-            workers.push(worker);
-            idle.push(worker);
-        }
+        if (startedWorkers) return;
+        startedWorkers = true;
+        for (let i = 0; i < WORKER_COUNT; i++) startWorker();
+    }
+
+    async function startWorker(attempt = 0) {
+        const module = await compileWasm();
+        if (closed) return;
+        const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
+        workers.add(worker);
+        worker.onmessage = ({ data }) => {
+            if (data.kind === 'started') {
+                idle.push(worker);
+                dispatch();
+            } else {
+                onBand(worker, data);
+            }
+        };
+        worker.onerror = ({ message }) => {
+            if (message) {
+                host.onError(`Render worker failed: ${message}`);
+                return;
+            }
+            // Without a message, its script did not load, and it never got any work
+            worker.terminate();
+            workers.delete(worker);
+            if (attempt < WORKER_RETRY_MS.length) {
+                setTimeout(() => startWorker(attempt + 1), WORKER_RETRY_MS[attempt]);
+            } else if (++missingWorkers === WORKER_COUNT) {
+                host.onError('Could not load the renderer. Reload the page to try again.');
+            }
+        };
+        worker.postMessage({ kind: 'start', module });
     }
 
     // Renders through WebGPU in its own worker when the browser supports it
@@ -99,11 +131,6 @@ export function createRenderer(state, screen, host) {
             worker.onmessage = ({ data }) => settle(data);
             worker.onerror = () => settle();
         });
-    }
-
-    async function start() {
-        startWorkers();
-        await startGpu();
     }
 
     // Ends its workers for good
@@ -152,6 +179,7 @@ export function createRenderer(state, screen, host) {
     }
 
     function dispatch() {
+        if (queue.length) startWorkers();
         while (idle.length && queue.length) {
             const worker = idle.pop();
             const task = queue.shift();
@@ -189,7 +217,7 @@ export function createRenderer(state, screen, host) {
 
     // Tasks for one part of a pass, by default all of it
     function bandTasks({ pass, width, height }, part = { left: 0, top: 0, width, height }) {
-        const fewest = Math.ceil(part.height / (workers.length * BANDS_PER_WORKER));
+        const fewest = Math.ceil(part.height / (WORKER_COUNT * BANDS_PER_WORKER));
         const rowsPerBand = Math.max(1, Math.min(Math.floor(BAND_PIXELS / part.width), fewest));
         const bottom = part.top + part.height;
         const tasks = [];
@@ -720,7 +748,7 @@ export function createRenderer(state, screen, host) {
     }
 
     return {
-        start,
+        start: startGpu,
         render,
         recolor,
         previewColors,
@@ -734,6 +762,6 @@ export function createRenderer(state, screen, host) {
         usesGpu,
         lastRenderSeconds: () => lastRenderSeconds,
         // The GPU's name, or null without one, and the number of CPU workers
-        devices: () => ({ gpu: gpu.ready ? gpu.adapter : null, workers: workers.length }),
+        devices: () => ({ gpu: gpu.ready ? gpu.adapter : null, workers: WORKER_COUNT }),
     };
 }
