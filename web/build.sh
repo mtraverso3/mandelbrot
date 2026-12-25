@@ -40,7 +40,7 @@ cp web/static/* "$OUT/"
 VERSION=$(cd "$OUT" && sha256sum -- * | sha256sum | cut -c1-12)
 mkdir -p "$OUT/assets/$VERSION"
 mv "$OUT"/*.js "$OUT"/*.css "$OUT"/*.wasm "$OUT/assets/$VERSION/"
-sed -i.bak -E "s#(href|src)=\"([a-z0-9_-]+\.(js|css))\"#\1=\"assets/$VERSION/\2\"#" "$OUT/index.html"
+sed -i.bak -E "s#(href|src)=\"([a-z0-9_-]+\.(js|css|wasm))\"#\1=\"assets/$VERSION/\2\"#" "$OUT/index.html"
 rm "$OUT/index.html.bak"
 printf '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n' > "$OUT/_headers"
 
