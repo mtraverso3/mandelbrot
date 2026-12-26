@@ -36,8 +36,6 @@ const FADE_SECONDS = 0.5;
 // The share of a keyframe, from each edge to the center, over which it fades out
 const EDGE = 0.4;
 const EDGE_STOPS = 8;
-// Where keyframes do not overlap, they only replace the last once they fill the view
-const CROSSFADE_SECONDS = 0.25;
 // The target's offset from the center shrinks as zoom^-(centering - 1). Keyframes only cover
 // the path while the view moves by less than their edges grow, so targets far off center are
 // centered more slowly, down to not at all, like zooming in at the cursor.
@@ -70,8 +68,7 @@ function smoothstep(t) {
  * `host` connects the zoom to the page: `view()`, `show(view, withControls)`, `size()`, `finished()`,
  * `renderKeyframe(view, width, height, chooseIterations)`, `rectIn(source, view)`, `clear()`,
  * `drawFrom(source, view, alpha, hidden)`, `keyframeScale()` at most, `lastRenderSeconds()` of the
- * last full render at the canvas size, `overlaps()`, whether to show keyframes before they fill
- * the view, `speed()`, `onChange(active)` and
+ * last full render at the canvas size, `speed()`, `onChange(active)` and
  * `onEnd(destination)`, called on reaching the deepest zoom, or the destination of a flight.
  */
 export function createAutoZoom(host) {
@@ -93,7 +90,6 @@ export function createAutoZoom(host) {
     let rendered = 0;
     // The view a flight ends at, or null to zoom on and on
     let destination = null;
-    let overlapping = true;
     let flightSpeed = 0;
 
     // The zoom and depth of the destination, or of the deepest view there is
@@ -194,27 +190,23 @@ export function createAutoZoom(host) {
             && rect.x + rect.width > 0 && rect.y + rect.height > 0;
     }
 
-    function opacity(frame, view, time) {
+    function opacity(frame, time) {
         // Nothing lies below it
         if (frame.since === -Infinity) return 1;
-        if (!overlapping) {
-            if (covers(frame, view)) frame.filledAt ??= time;
-            return Math.min((time - (frame.filledAt ?? time)) / 1000 / CROSSFADE_SECONDS, 1);
-        }
         const byDepth = (depth - (frame.depth - FADE_FROM)) / (FADE_FROM - FADE_TO);
         return smoothstep(Math.min(byDepth, (time - frame.since) / 1000 / FADE_SECONDS));
     }
 
     // Stacks the keyframes over `view`, and forgets those that no longer show
     function draw(view, time) {
-        const hides = (frame) => covers(frame, view, frame.edge) && opacity(frame, view, time) === 1;
+        const hides = (frame) => covers(frame, view, frame.edge) && opacity(frame, time) === 1;
         keyframes = keyframes.slice(Math.max(keyframes.findLastIndex(hides), 0))
             .filter((frame) => !frame.stray || overlaps(frame, view));
         host.clear();
         for (const [i, frame] of keyframes.entries()) {
-            const alpha = opacity(frame, view, time);
+            const alpha = opacity(frame, time);
             const above = keyframes[i + 1];
-            const hidden = above && opacity(above, view, time) === 1 ? solidPart(above, view) : null;
+            const hidden = above && opacity(above, time) === 1 ? solidPart(above, view) : null;
             if (alpha > 0) host.drawFrom(frame, view, alpha, hidden);
         }
     }
@@ -324,7 +316,7 @@ export function createAutoZoom(host) {
         const since = performance.now();
         const choose = rendered++ % CHOOSE_ITERATIONS_EVERY === 0;
         // The last shows more, to fill the view where the zoom ends without its edges
-        const last = overlapping && at === end.depth;
+        const last = at === end.depth;
         const view = last ? magnified(viewAt(at), 1 - EDGE) : viewAt(at);
         const size = last ? Math.min(scale / (1 - EDGE), Math.max(scale, 1 / (1 - EDGE))) : scale;
         const across = (side) => Math.round(side * size);
@@ -336,8 +328,7 @@ export function createAutoZoom(host) {
             scale = keyframeScale((frame.since - since) / 1000, size);
             if (depth >= manualUntil) steer(frame);
             const liesOnOther = keyframes.some((other) => other.depth < at && covers(other, viewAt(at)));
-            if (liesOnOther && overlapping) fadeEdges(frame);
-            else if (liesOnOther) frame.edge = 0;
+            if (liesOnOther) fadeEdges(frame);
             else Object.assign(frame, { edge: 0, since: -Infinity });
             keyframes.push(frame);
             keyframes.sort((a, b) => a.depth - b.depth);
@@ -417,7 +408,6 @@ export function createAutoZoom(host) {
         const view = host.view();
         depth = depthOf(view);
         headFor(to);
-        overlapping = host.overlaps();
         path = [];
         aimFrom(depth, to ?? view);
         const latest = host.finished();
