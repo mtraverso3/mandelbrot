@@ -55,8 +55,8 @@ export async function startViewer({ gpu }) {
         refuse(test) {
             refuses = test;
         },
-        async open(hash = '', { antialias = '1', smallGpu = false } = {}) {
-            const page = await browser.newPage({ viewport: { width: 240, height: 160 } });
+        async open(hash = '', { antialias = '1', smallGpu = false, userAgent } = {}) {
+            const page = await browser.newPage({ viewport: { width: 240, height: 160 }, userAgent });
             page.errors = [];
             page.on('pageerror', (error) => page.errors.push(error.message));
             await page.addInitScript((value) => localStorage.setItem('antialias', value), antialias);
