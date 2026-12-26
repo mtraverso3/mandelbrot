@@ -35,9 +35,14 @@ async function openCanvas() {
     }
 }
 
+// Safari takes the picture off the canvas without waiting for the GPU to finish it, so parts of it
+// can be blank or out of date. Every browser on iPhones is Safari inside.
+const IS_SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
+
 // Some setups lose the device over drawing to a canvas, or leave the canvas blank, so this tries
 // it on a device of its own
 async function canvasWorks() {
+    if (IS_SAFARI) return false;
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     const device = await adapter.requestDevice();
     const trial = new OffscreenCanvas(1, 1);

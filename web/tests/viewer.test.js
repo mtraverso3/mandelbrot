@@ -902,6 +902,36 @@ for (const gpu of [false, true]) {
             assert.deepEqual(drawn, read);
         });
 
+        test('reads every frame back from the GPU in Safari', { skip: !gpu }, async () => {
+            const page = await viewer.open('', {
+                userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 '
+                    + '(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
+            });
+            const drawn = await page.evaluate(async () => {
+                const asset = (name) => new URL(name, document.querySelector('script[src]').src);
+                const { DEFAULT_COLORS } = await import(asset('colors.js'));
+                const worker = new Worker(asset('gpu-worker.js'), { type: 'module' });
+                const next = () => new Promise((resolve) => {
+                    worker.onmessage = ({ data }) => resolve(data);
+                });
+                await next();
+                const bitmaps = [];
+                // Other browsers may only draw to the canvas from the second frame on
+                for (let frame = 0; frame < 5; frame++) {
+                    const view = { fractal: 'mandelbrot', x: '-0.75', y: '0', zoom: '1' };
+                    const passes = [{ pass: 'keyframe', width: 240, height: 160 }];
+                    worker.postMessage({
+                        generation: 1, view, iterations: 1000, colors: DEFAULT_COLORS, bands: null, passes,
+                    });
+                    const { bitmap, pixels } = await next();
+                    bitmaps.push(Boolean(bitmap) || !pixels);
+                    await new Promise((resolve) => setTimeout(resolve, 200));
+                }
+                return bitmaps;
+            });
+            assert.deepEqual(drawn, [false, false, false, false, false]);
+        });
+
         // The moved view keeps the first one's reference orbit, which its workers share
         test('keeps the picture in place when panning a deep view', async () => {
             const page = await viewer.open(DEEP);
