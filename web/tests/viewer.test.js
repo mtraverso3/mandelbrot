@@ -135,7 +135,7 @@ suite('views', { timeout: 60_000 }, () => {
                 drawImage.call(this, image, left, top, right - left, bottom - top, ...to);
             };
         });
-        const { largestStep, center, corner } = await page.evaluate(async () => {
+        const { largestStep, center, side, corner } = await page.evaluate(async () => {
             const load = (name) => import(new URL(name, document.querySelector('script[src]').src));
             const [{ createAutoZoom }, { createScreen }, { rectIn }] = await Promise.all(
                 ['autozoom.js', 'screen.js', 'view.js'].map(load),
@@ -184,6 +184,7 @@ suite('views', { timeout: 60_000 }, () => {
             let last = shades();
             let largestStep = 0;
             const center = [];
+            const side = [];
             const corner = [];
             for (let i = 0; i < 300; i++) {
                 now += 1000 / 60;
@@ -196,14 +197,16 @@ suite('views', { timeout: 60_000 }, () => {
                 largestStep = Math.max(largestStep, ...next.map((shade, pixel) => Math.abs(shade - last[pixel])));
                 last = next;
                 center.push(next[20 * 60 + 30]);
+                side.push(next[20 * 60 + 5]);
                 corner.push(next[0]);
             }
-            return { largestStep, center, corner };
+            return { largestStep, center, side, corner };
         });
         assert.ok(largestStep < 30, `a pixel changed by ${largestStep} at once`);
         // The first keyframe is white
         const whiteAt = (shades) => shades.findIndex((shade) => shade > 200);
         assert.ok(whiteAt(center) > 0);
+        assert.ok(side[whiteAt(center)] < 20, 'covers no more than the center at first');
         assert.ok(whiteAt(corner) > whiteAt(center) + 20, 'shows in the center well before the corners');
         assert.deepEqual(page.errors, []);
         await page.close();
