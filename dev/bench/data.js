@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798247562895,
+  "lastUpdate": 1798271216864,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -7504,6 +7504,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.36",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 47.46 ms, max 49.14 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "ca33c82f4ac3a736e7d3c996bc84dc58c9fc7ef9",
+          "message": "Weigh anti-aliasing points by their distance to the set\n\nAn even average of points close to the set is gray, as their colors run\nthrough the whole palette within a pixel. Points in the open now count\nmost, which brings out the shapes they lie in without changing the\npalette.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T23:44:26-08:00",
+          "tree_id": "e88e39b0182d0c4c61fd67d7e6c51cb437bb06f9",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/ca33c82f4ac3a736e7d3c996bc84dc58c9fc7ef9"
+        },
+        "date": 1798271215856,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 47.61,
+            "range": "± 2.43",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 45.60 ms, max 56.33 ms, 21 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 37.66,
+            "range": "± 2.96",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 34.90 ms, max 50.87 ms, 27 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 454.15,
+            "range": "± 5.07",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 449.09 ms, max 464.50 ms, 5 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 330.02,
+            "range": "± 32.02",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 324.02 ms, max 408.47 ms, 5 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 507.8,
+            "range": "± 41.9",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 494.23 ms, max 603.22 ms, 5 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 400.52,
+            "range": "± 30.14",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 394.96 ms, max 474.39 ms, 5 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 111.72,
+            "range": "± 0.34",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 111.38 ms, max 112.54 ms, 9 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 617.12,
+            "range": "± 8.25",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 602.22 ms, max 621.48 ms, 3 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 221.4,
+            "range": "± 2.04",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 220.48 ms, max 225.20 ms, 3 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 96.65,
+            "range": "± 1.36",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 93.28 ms, max 97.65 ms, 11 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 57.68,
+            "range": "± 0.94",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 56.97 ms, max 60.99 ms, 18 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 105.99,
+            "range": "± 0.73",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 104.51 ms, max 107.06 ms, 10 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 12.13,
+            "range": "± 0.33",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 11.63 ms, max 13.49 ms, 50 samples; AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 65.82,
+            "range": "± 0.66",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 65.41 ms, max 68.34 ms, 16 samples; AMD EPYC 7763 64-Core Processor"
           }
         ]
       }
