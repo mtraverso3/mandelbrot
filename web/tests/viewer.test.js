@@ -61,6 +61,63 @@ suite('views', { timeout: 60_000 }, () => {
         await page.close();
     });
 
+    test('fades in new frames while the view moves', async () => {
+        const page = await viewer.open();
+        const shades = await page.evaluate(async () => {
+            const { createScreen } = await import(new URL('screen.js', document.querySelector('script[src]').src));
+            let now = 1000;
+            performance.now = () => now;
+            const picture = (color) => {
+                const canvas = Object.assign(document.createElement('canvas'), { width: 60, height: 40 });
+                const context = canvas.getContext('2d');
+                context.fillStyle = color;
+                context.fillRect(0, 0, 60, 40);
+                return canvas;
+            };
+            const at = (zoom) => ({ fractal: 'mandelbrot', x: '0', y: '1', zoom });
+            const canvas = picture('black');
+            const screen = createScreen(canvas);
+            screen.keep(at('1'));
+            // Zooms in on a white frame, then out to a black one around it
+            const shades = [];
+            const view = at('2');
+            const draw = (shown) => {
+                const fading = screen.reproject(shown, shown);
+                const { data } = canvas.getContext('2d').getImageData(0, 0, 60, 40);
+                shades.push([fading, data[4 * (20 * 60 + 30)], data[4 * (20 * 60 + 8)]]);
+            };
+            screen.addFrame({ canvas: picture('white'), view, bands: null });
+            for (const wait of [0, 75, 75]) {
+                now += wait;
+                draw(view);
+            }
+            draw(at('1.5'));
+            return shades;
+        });
+        const [before, half, after, out] = shades;
+        assert.deepEqual(before, [true, 0, 0]);
+        assert.equal(half[0], true);
+        assert.ok(half[1] > 100 && half[1] < 155, `${half[1]} halfway`);
+        assert.deepEqual(after, [false, 255, 255]);
+        assert.deepEqual(out.slice(0, 2), [false, 255]);
+        assert.ok(out[2] < 200, `the edge of the smaller frame is ${out[2]}`);
+        await page.close();
+    });
+
+    test('fades over to the finished picture', async () => {
+        const page = await viewer.open('#p=seahorse-spiral');
+        await page.evaluate(() => {
+            window.seen = [];
+            const veil = document.querySelector('.veil');
+            new MutationObserver(() => window.seen.push(veil.hidden)).observe(veil, { attributeFilter: ['hidden'] });
+        });
+        await page.keyboard.press('+');
+        await page.waitForFunction(() => window.seen.includes(true));
+        assert.deepEqual(await page.evaluate(() => window.seen), [false, true]);
+        assert.deepEqual(page.errors, []);
+        await page.close();
+    });
+
     test('brings in keyframes gradually during auto zoom', async () => {
         const page = await viewer.open();
         // As Safari draws more of a picture than there is

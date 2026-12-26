@@ -51,7 +51,10 @@ const renderer = createRenderer(state, screen, {
     onProgress: panel.updateStatus,
     onChange: updateControls,
     // Links hold the colors the render chose
-    onRendered: () => url.writeUrl(state, false),
+    onRendered: () => {
+        screen.lift();
+        url.writeUrl(state, false);
+    },
     onError: panel.showError,
     resume: render,
 });
@@ -76,7 +79,7 @@ const autoZoom = createAutoZoom({
         stopAutoZoom();
         if (destination) state.view = destination;
         writeUrl(false);
-        render();
+        renderGently();
     },
 });
 
@@ -87,7 +90,7 @@ const motion = createMotion({
     addFrame: screen.addFrame,
     renderKeyframe: renderer.renderKeyframe,
     lastRenderSeconds: renderer.lastRenderSeconds,
-    onSettled: render,
+    onSettled: renderGently,
 });
 
 const julia = createJulia(document.querySelector('#julia canvas'), {
@@ -127,7 +130,7 @@ function toggleAutoZoom() {
     if (autoZoom.active) {
         stopAutoZoom();
         writeUrl(false);
-        render();
+        renderGently();
     } else {
         startAutoZoom();
     }
@@ -153,6 +156,12 @@ function render() {
     stopAutoZoom();
     motion.stop();
     renderer.render();
+}
+
+// Renders the view that is on screen already, fading over to the finished picture
+function renderGently() {
+    screen.cover();
+    render();
 }
 
 // Shows the view in the chosen colors, rendering it again only if it has to
