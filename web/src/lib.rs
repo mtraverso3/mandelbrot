@@ -401,6 +401,8 @@ pub fn recolor(escapes: &[u32], width: u32, coloring: Coloring, bands: &[f64]) -
     mandelbrot::recolor(escapes, bands, &opts)
 }
 
+/// Renders `samples`×`samples` points of each of `pixels` and returns their
+/// [sums](supersample::weigh).
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen(js_name = renderPixels)]
 pub fn render_pixels(
@@ -413,7 +415,7 @@ pub fn render_pixels(
     pixels: Vec<u32>,
     round: u32,
     bands: &[f64],
-) -> Vec<u8> {
+) -> Vec<f32> {
     let view = view.0;
     let opts = options(width, height, max_iterations, coloring.0);
     let samples = samples.max(1);
@@ -423,7 +425,7 @@ pub fn render_pixels(
         let points: Vec<_> = supersample::points(&pixels, width, samples, round).collect();
         let colors = renderer.render_points(&points).concat();
         *last = Some(renderer);
-        supersample::average(&colors, 3, (samples * samples) as usize)
+        supersample::weigh(&colors, (samples * samples) as usize)
     })
 }
 

@@ -1,6 +1,8 @@
 //! Adaptive supersampling: only pixels that differ sharply from a neighbor are re-rendered
 //! from a grid of points, averaged in linear light.
 
+use mandelbrot::{INTERIOR_POINT, point_weight};
+
 /// Summed channel difference between neighbors above which both are refined.
 const CONTRAST: u32 = 64;
 
@@ -69,20 +71,29 @@ fn cell_position(pixel: u32, round: u32) -> [f32; 2] {
     [0, 1].map(|i| (0.5 + start[i] + R2[i] * round as f32).fract())
 }
 
-pub fn average(colors: &[u8], channels: usize, count: usize) -> Vec<u8> {
+/// Adds up the points of each pixel, `count` of them, from their colors and weights as
+/// [`mandelbrot::Renderer::render_points`] gives them. Returns five numbers for each pixel: red,
+/// green and blue in linear light and the weight, summed over the points outside the set, and the
+/// share of the points that are in it.
+pub fn weigh(points: &[u8], count: usize) -> Vec<f32> {
     let to_linear: [f32; 256] = std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0));
-    let scale = 1.0 / count as f32;
-    colors
-        .chunks_exact(channels * count)
+    let weights: [f32; 256] = std::array::from_fn(|i| point_weight(i as u8));
+    points
+        .chunks_exact(4 * count)
         .flat_map(|run| {
-            let mut sum = [0.0f32; 3];
-            for pixel in run.chunks_exact(channels) {
-                for c in 0..3 {
-                    sum[c] += to_linear[pixel[c] as usize];
+            let mut sums = [0.0f32; 5];
+            for &[r, g, b, code] in run.as_chunks().0 {
+                if code == INTERIOR_POINT {
+                    sums[4] += 1.0 / count as f32;
+                    continue;
                 }
+                let weight = weights[code as usize];
+                for (sum, channel) in sums.iter_mut().zip([r, g, b]) {
+                    *sum += to_linear[channel as usize] * weight;
+                }
+                sums[3] += weight;
             }
-            let [r, g, b] = sum.map(|v| linear_to_srgb(v * scale));
-            [r, g, b, 255]
+            sums
         })
         .collect()
 }
@@ -93,15 +104,6 @@ fn srgb_to_linear(v: f32) -> f32 {
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
     }
-}
-
-fn linear_to_srgb(v: f32) -> u8 {
-    let v = if v <= 0.0031308 {
-        v * 12.92
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    };
-    (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 #[cfg(test)]
@@ -172,22 +174,19 @@ mod tests {
     }
 
     #[test]
-    fn uniform_runs_keep_their_color() {
-        for value in 0..=255u8 {
-            let colors = [value, value / 2, 255 - value].repeat(9);
-            assert_eq!(average(&colors, 3, 9), [value, value / 2, 255 - value, 255]);
-        }
+    fn points_near_the_set_hardly_count() {
+        let near = 200;
+        let points = [[255, 0, 0, 0], [0, 255, 0, near]].concat();
+        let weight = point_weight(near);
+        assert_eq!(weigh(&points, 2), [1.0, weight, 0.0, 1.0 + weight, 0.0]);
+        // On their own they count as usual
+        assert_eq!(weigh(&points, 1)[5..], [0.0, weight, 0.0, weight, 0.0]);
     }
 
     #[test]
-    fn averages_in_linear_light() {
-        let colors = [
-            0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255,
-        ];
-        assert_eq!(average(&colors, 4, 4), [188, 188, 188, 255]);
-        assert_eq!(
-            average(&colors, 4, 2),
-            [188, 188, 188, 255, 188, 188, 188, 255]
-        );
+    fn points_in_the_set_are_kept_apart() {
+        let inside = [9, 9, 9, INTERIOR_POINT];
+        let points = [inside, [0, 0, 255, 0], inside, inside].concat();
+        assert_eq!(weigh(&points, 4), [0.0, 0.0, 1.0, 1.0, 0.75]);
     }
 }

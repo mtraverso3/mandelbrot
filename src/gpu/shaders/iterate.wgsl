@@ -13,8 +13,8 @@ const NO_CHECKPOINT: f32 = 1e30;
 // shrink by up to its size each time, so the cap has to be past that.
 const INTERIOR_CONTRACTION: f32 = 1e-6;
 const CONTRACTION_CAP_EXPONENT: i32 = 332;
-// Packed escapes hold distances from 1/256 to 256 pixels
-const MIN_DISTANCE: f32 = 0.00390625;
+// Point weights still tell distances far below a pixel apart, and packed escapes hold up to 256
+const MIN_DISTANCE: f32 = 0x1p-20;
 const MAX_DISTANCE: f32 = 256.0;
 
 const WORKGROUP_PIXELS: u32 = 64u;

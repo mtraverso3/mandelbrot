@@ -223,6 +223,42 @@ fn points_on_the_grid_match_the_render() {
 }
 
 #[test]
+fn points_weigh_as_on_the_cpu() {
+    let gpu = gpu_renderer();
+    for shading in [Shading::Flat, Shading::Normal] {
+        let opts = RenderOptions {
+            width: 40,
+            height: 30,
+            shading,
+            ..RenderOptions::default()
+        };
+        let renderer = Renderer::new(&preset("seahorse-spiral").unwrap(), &opts);
+        let points: Vec<[f32; 2]> = (0..40 * 30)
+            .map(|i| [(i % 40) as f32, (i / 40) as f32])
+            .collect();
+        let mut colors = Vec::new();
+        pollster::block_on(gpu.render_points(
+            &renderer,
+            points.iter().copied(),
+            || false,
+            |_, rgba| colors.extend_from_slice(rgba),
+        ))
+        .unwrap();
+        let expected = renderer.render_points(&points);
+        let near = |(a, b): (&[u8; 4], &[u8; 4])| a[3].abs_diff(b[3]) <= 1;
+        let agreeing = colors
+            .as_chunks()
+            .0
+            .iter()
+            .zip(&expected)
+            .filter(|&p| near(p));
+        // Rounding moves points that lie very close to the set
+        assert!(agreeing.count() >= 1200 * 97 / 100, "{shading:?}");
+        assert!(expected.iter().any(|c| c[3] == 0) && expected.iter().any(|c| c[3] > 50));
+    }
+}
+
+#[test]
 fn views_too_large_for_the_gpu_are_refused() {
     let gpu = gpu_renderer();
     let points = gpu.device.limits().max_storage_buffer_binding_size / 8 + 1;

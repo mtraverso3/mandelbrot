@@ -7,6 +7,7 @@ use crate::perturbation::ReferenceOrbit;
 use crate::probe::{Points, Tally};
 use crate::recolor::{PACKED_INTERIOR, PackedEscape, pack};
 use crate::scaled::ldexp;
+use crate::weight::{INTERIOR_POINT, weight_code};
 use crate::{Coordinate, Formula, Scaled, Zoom};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
@@ -518,24 +519,16 @@ impl Renderer {
         }
     }
 
-    /// Colors arbitrary points, in pixels from the image's top left.
-    pub fn render_points(&self, points: &[[f32; 2]]) -> Vec<[u8; 3]> {
-        match (self.opts.tracks_derivative(), &self.orbit) {
-            (false, None) => {
-                with_map!(self.view.formula, M => self.points_direct::<M, false>(points))
-            }
-            (true, None) => {
-                with_map!(self.view.formula, M => self.points_direct::<M, true>(points))
-            }
-            (false, Some(orbit)) => self.points_perturbed::<false>(orbit, points),
-            (true, Some(orbit)) => self.points_perturbed::<true>(orbit, points),
+    /// Colors arbitrary points, in pixels from the image's top left. After each color comes how
+    /// little it should count in an average: see [`point_weight`](crate::point_weight).
+    pub fn render_points(&self, points: &[[f32; 2]]) -> Vec<[u8; 4]> {
+        match &self.orbit {
+            None => with_map!(self.view.formula, M => self.points_direct::<M>(points)),
+            Some(orbit) => self.points_perturbed(orbit, points),
         }
     }
 
-    fn points_direct<M: Map, const TRACK_DERIVATIVE: bool>(
-        &self,
-        points: &[[f32; 2]],
-    ) -> Vec<[u8; 3]> {
+    fn points_direct<M: Map>(&self, points: &[[f32; 2]]) -> Vec<[u8; 4]> {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
         // Enough to keep the lanes busy
@@ -543,31 +536,26 @@ impl Renderer {
         points
             .par_chunks(CHUNK)
             .flat_map_iter(|chunk| {
-                let mut colors = vec![[0; 3]; chunk.len()];
-                escape_points::<M, TRACK_DERIVATIVE>(
+                let mut colors = vec![[0; 4]; chunk.len()];
+                escape_points::<M, true>(
                     &mut chunk.iter().map(|&point| frame.point(point)),
                     max_iterations,
-                    &mut |i, escape| colors[i] = frame.color(escape).0,
+                    &mut |i, escape| colors[i] = frame.weighed_color(escape),
                 );
                 colors
             })
             .collect()
     }
 
-    fn points_perturbed<const TRACK_DERIVATIVE: bool>(
-        &self,
-        orbit: &ReferenceOrbit,
-        points: &[[f32; 2]],
-    ) -> Vec<[u8; 3]> {
+    fn points_perturbed(&self, orbit: &ReferenceOrbit, points: &[[f32; 2]]) -> Vec<[u8; 4]> {
         let frame = &self.frame;
         let max_iterations = self.opts.max_iterations;
         points
             .par_iter()
             .map(|&[x, y]| {
                 let dc = frame.offset_at(x as f64, y as f64);
-                let escape =
-                    orbit.escape_in_units::<TRACK_DERIVATIVE>(dc, frame.unit, max_iterations);
-                frame.color(escape.as_ref()).0
+                let escape = orbit.escape_in_units::<true>(dc, frame.unit, max_iterations);
+                frame.weighed_color(escape.as_ref())
             })
             .collect()
     }
@@ -777,6 +765,17 @@ impl Frame {
 
     fn imag(&self, y: usize) -> f64 {
         self.center_y + self.offset_y(y)
+    }
+
+    fn weighed_color(&self, escape: Option<&Escape>) -> [u8; 4] {
+        let [r, g, b] = self.color(escape).0;
+        let code = match escape {
+            None => INTERIOR_POINT,
+            // Everything near the set has the outline's color, which must not be lost
+            Some(_) if self.outline.width > 0.0 => 0,
+            Some(escape) => weight_code(escape.distance() / self.pixel_size),
+        };
+        [r, g, b, code]
     }
 
     fn color(&self, escape: Option<&Escape>) -> Rgb<u8> {
@@ -1436,7 +1435,8 @@ mod tests {
             let points: Vec<[f32; 2]> = (0..13)
                 .flat_map(|y| (0..21).map(move |x| [x as f32, y as f32]))
                 .collect();
-            let colors: Vec<u8> = renderer.render_points(&points).concat();
+            let colors = renderer.render_points(&points);
+            let colors: Vec<u8> = colors.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
             assert_eq!(colors, renderer.render().into_raw(), "zoom {zoom}");
         }
     }

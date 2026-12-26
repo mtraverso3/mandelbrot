@@ -73,13 +73,13 @@ self.onmessage = async ({ data: task }) => {
         return;
     }
     if (task.kind === 'refine') {
-        const pixels = renderPixels(
+        const sums = renderPixels(
             target(view),
             width, height, task.samples, iterations, toColoring(colors),
             task.pixels, task.round,
             bands,
         );
-        self.postMessage({ ...task, pixels }, [pixels.buffer]);
+        self.postMessage({ ...task, sums }, [sums.buffer]);
         return;
     }
     if (task.pass === 'full') {
