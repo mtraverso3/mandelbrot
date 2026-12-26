@@ -1,4 +1,5 @@
 import { difference, maxZoom, zoomFromLog2 } from './mandelbrot_web.js';
+import { fadeEdges, smoothstep } from './screen.js';
 import { depthOf, magnified, offsetFromCenter, panned } from './view.js';
 
 // Zooms in continuously by stretching keyframes, each rendered AHEAD deeper than the last while
@@ -35,7 +36,6 @@ const FADE_TO = 1;
 const FADE_SECONDS = 0.5;
 // The share of a keyframe, from each edge to the center, over which it fades out
 const EDGE = 0.4;
-const EDGE_STOPS = 8;
 // The target's offset from the center shrinks as zoom^-(centering - 1). Keyframes only cover
 // the path while the view moves by less than their edges grow, so targets far off center are
 // centered more slowly, down to not at all, like zooming in at the cursor.
@@ -58,11 +58,6 @@ const WHITE_PENALTY = 4;
 // After a click, the zoom keeps its target for this much deeper
 const MANUAL_DEPTH = 4;
 const UI_INTERVAL_MS = 250;
-
-function smoothstep(t) {
-    const x = Math.min(Math.max(t, 0), 1);
-    return x * x * (3 - 2 * x);
-}
 
 /**
  * `host` connects the zoom to the page: `view()`, `show(view, withControls)`, `size()`, `finished()`,
@@ -225,25 +220,6 @@ export function createAutoZoom(host) {
         };
     }
 
-    // Makes `frame` fade out towards its edges
-    function fadeEdges({ canvas }) {
-        const context = canvas.getContext('2d');
-        const { width, height } = canvas;
-        context.globalCompositeOperation = 'destination-in';
-        for (const [right, bottom] of [[width, 0], [0, height]]) {
-            const gradient = context.createLinearGradient(0, 0, right, bottom);
-            for (let i = 0; i <= EDGE_STOPS; i++) {
-                const t = i / EDGE_STOPS;
-                const color = `rgb(0 0 0 / ${smoothstep(t)})`;
-                gradient.addColorStop((t * EDGE) / 2, color);
-                gradient.addColorStop(1 - (t * EDGE) / 2, color);
-            }
-            context.fillStyle = gradient;
-            context.fillRect(0, 0, width, height);
-        }
-        context.globalCompositeOperation = 'source-over';
-    }
-
     function bestFor(view) {
         return keyframes.findLast((frame) => covers(frame, view)) ?? null;
     }
@@ -328,7 +304,7 @@ export function createAutoZoom(host) {
             scale = keyframeScale((frame.since - since) / 1000, size);
             if (depth >= manualUntil) steer(frame);
             const liesOnOther = keyframes.some((other) => other.depth < at && covers(other, viewAt(at)));
-            if (liesOnOther) fadeEdges(frame);
+            if (liesOnOther) fadeEdges(frame.canvas, EDGE);
             else Object.assign(frame, { edge: 0, since: -Infinity });
             keyframes.push(frame);
             keyframes.sort((a, b) => a.depth - b.depth);

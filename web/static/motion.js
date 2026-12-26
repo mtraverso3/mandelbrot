@@ -28,7 +28,8 @@ const COVER_STEPS = 6;
 const SETTLE_MS = 150;
 
 /**
- * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, `covers(view, most)`,
+ * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, which tells whether
+ * frames are still fading and need drawing again, `covers(view, most)`,
  * whether a frame so far fills it, magnified at most that many times, `addFrame(frame)` and
  * `renderKeyframe(view, width, height, chooseIterations)`, `lastRenderSeconds()` of the last
  * full render, and `onSettled()`, called once the view has stopped moving.
@@ -94,8 +95,7 @@ export function createMotion(host) {
             if (next !== shown) drawn = false;
             shown = next;
         }
-        if (!drawn) host.draw(shown);
-        drawn = true;
+        if (!drawn) drawn = !host.draw(shown);
         if (shown === target && performance.now() - movedAt >= SETTLE_MS) {
             stop();
             host.onSettled();
