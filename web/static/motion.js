@@ -12,6 +12,8 @@ const MIN_FRAME_SCALE = 0.25;
 const MARGIN = 1.25;
 // Up to this much more while zooming out, for what the view uncovers until the next frame
 const MAX_MARGIN = 4;
+// How many times as sharp as the frames there are a new one has to be to be worth it
+const SHARPER = 1.25;
 // Choosing iterations can cost more than a frame, so only this many doublings of the zoom choose
 // them again
 const CHOOSE_ITERATIONS_EVERY = 3;
@@ -26,8 +28,8 @@ const COVER_STEPS = 6;
 const SETTLE_MS = 150;
 
 /**
- * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, `covers(view)`,
- * whether the frames so far fill it, `addFrame(frame)` and
+ * `host` connects the motion to the page: `size()`, the canvas, `draw(view)`, `covers(view, most)`,
+ * whether a frame so far fills it, magnified at most that many times, `addFrame(frame)` and
  * `renderKeyframe(view, width, height, chooseIterations)`, `lastRenderSeconds()` of the last
  * full render, and `onSettled()`, called once the view has stopped moving.
  */
@@ -47,6 +49,8 @@ export function createMotion(host) {
     let pending = false;
     // The view the last frame was started for, and its depth when iterations were last chosen
     let framed = null;
+    // The last view looked at for whether it needs a frame
+    let checked = null;
     let chosenAt = 0;
     let scale = 1;
     // Whether a frame was started since the view began to move
@@ -61,7 +65,7 @@ export function createMotion(host) {
     function move(from, to, glide) {
         if (!active) {
             active = true;
-            shown = framed = from;
+            shown = framed = checked = from;
             chosenAt = depthOf(from);
             scale = fitScale(host.lastRenderSeconds(), 1);
             lastTime = null;
@@ -142,20 +146,26 @@ export function createMotion(host) {
     }
 
     function renderFrame() {
-        if (pending || framed === target) return;
-        pending = true;
+        if (pending || checked === target) return;
+        checked = target;
         const ratio = zoomRatio(target.zoom, framed.zoom);
         // It likely zooms out as much again by the next frame
-        const margin = moving ? Math.min(Math.max(MARGIN / ratio, MARGIN), MAX_MARGIN) : MARGIN;
+        const least = ratio > 1 ? 1 : MARGIN;
+        const margin = moving ? Math.min(Math.max(least / ratio, least), MAX_MARGIN) : least;
+        // The frames there are hide any that is not sharper. Halfway to their edges, it is time for
+        // the next.
+        const needed = margin > 1 ? magnified(target, 1 / Math.sqrt(margin)) : target;
+        if (host.covers(needed, SHARPER * margin / scale)) return;
         moving = true;
         framed = target;
+        pending = true;
         const started = epoch;
         const since = performance.now();
         const { width, height } = host.size();
         const depth = depthOf(target);
         const choose = Math.abs(depth - chosenAt) >= CHOOSE_ITERATIONS_EVERY;
         if (choose) chosenAt = depth;
-        const view = ratio > 1 ? target : magnified(target, 1 / margin);
+        const view = margin > 1 ? magnified(target, 1 / margin) : target;
         const across = (side) => Math.max(1, Math.round(side * scale));
         host.renderKeyframe(view, across(width), across(height), choose).then((frame) => {
             if (started !== epoch) return;

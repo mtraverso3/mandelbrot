@@ -538,6 +538,35 @@ for (const gpu of [false, true]) {
             assert.deepEqual(page.errors, []);
         });
 
+        test('renders a moving view again only where that shows more', async () => {
+            const page = await viewer.open('#p=seahorse-spiral');
+            await page.evaluate(() => {
+                window.frames = 0;
+                const { drawImage } = CanvasRenderingContext2D.prototype;
+                const rendered = new Set();
+                CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+                    // Views on the move are drawn from the last render, then from newer frames
+                    if (this.canvas.id === 'view' && rest.length === 8 && !rendered.has(source)) {
+                        rendered.add(source);
+                        window.frames++;
+                    }
+                    return drawImage.call(this, source, ...rest);
+                };
+            });
+            await page.mouse.move(120, 80);
+            await page.mouse.down();
+            for (let i = 1; i <= 40; i++) {
+                await page.mouse.move(120 + i / 2, 80);
+                await page.waitForTimeout(16);
+            }
+            await page.mouse.up();
+            // The last render, and one or two frames that reach past it, in place of one a move
+            const frames = await page.evaluate(() => window.frames);
+            assert.ok(frames >= 2 && frames <= 6, `${frames} frames`);
+            await finished(page);
+            await assertDraws(page);
+        });
+
         test('previews the Julia set under the pointer', async () => {
             const page = await viewer.open('#s=flat&i=ff0000');
             const preview = () => page.evaluate(() => {
@@ -558,6 +587,18 @@ for (const gpu of [false, true]) {
             const disc = await settled(180, 80);
             assert.ok(Math.abs(disc.share - Math.PI / 3.6 ** 2) < 0.02, `${disc.share} inside`);
             assert.equal((await settled(230, 10)).share, 0);
+            const requests = await page.evaluate(async () => {
+                let count = 0;
+                const { requestAnimationFrame } = window;
+                window.requestAnimationFrame = (callback) => {
+                    count++;
+                    return requestAnimationFrame(callback);
+                };
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                window.requestAnimationFrame = requestAnimationFrame;
+                return count;
+            });
+            assert.equal(requests, 0, 'rests while nothing changes');
             await page.keyboard.press('j');
             assert.ok(await page.isHidden('#julia'));
             assert.deepEqual(page.errors, []);

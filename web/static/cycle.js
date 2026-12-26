@@ -1,5 +1,7 @@
 // Longer gaps between screen refreshes, as in background tabs, count as this many seconds
 const MAX_STEP = 0.1;
+// Colors move too slowly to need more than about 60 steps a second, on screens that refresh faster
+const MIN_STEP_MS = 12;
 
 /**
  * Moves the colors along the palette on every screen refresh. `host` connects it to the page:
@@ -17,6 +19,7 @@ export function createCycle(host) {
             lastTime = null;
             return;
         }
+        if (lastTime !== null && time - lastTime < MIN_STEP_MS) return;
         const seconds = lastTime === null ? 0 : Math.min((time - lastTime) / 1000, MAX_STEP);
         lastTime = host.advance(speed * seconds) ? time : null;
     }
