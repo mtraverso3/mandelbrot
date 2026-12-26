@@ -12,6 +12,9 @@ const QUARTER: f32 = 1024.0;
 const OCTAVE: f32 = 256.0;
 const PIXEL_CODE: f32 = 2048.0;
 const MAX_CODE: f32 = 4095.0;
+// As in weight.rs
+const WEIGHT_STEPS: f32 = 25.0;
+const LEAST_WEIGHT: f32 = 1.0 / 1024.0;
 
 @compute @workgroup_size(8, 8)
 fn color(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -38,7 +41,16 @@ fn color(@builtin(global_invocation_id) id: vec3<u32>) {
         let t = smoothstep(0.0, params.outline.w, length(sample.outward));
         rgb = floor(params.outline.rgb + (rgb - params.outline.rgb) * t);
     }
-    pixels[index] = rgba(rgb);
+    var color = rgba(rgb);
+    if params.use_points != 0u && params.outline.w == 0.0 {
+        color = (color & 0xffffffu) | (weight_code(length(sample.outward)) << 24u);
+    }
+    pixels[index] = color;
+}
+
+/// As in weight.rs.
+fn weight_code(distance: f32) -> u32 {
+    return u32(round(-log2(min(distance, 1.0) + LEAST_WEIGHT) * WEIGHT_STEPS));
 }
 
 fn rgba(rgb: vec3<f32>) -> u32 {

@@ -241,7 +241,7 @@ impl GpuViewer {
     }
 
     /// Re-renders `pixels` from `samples`×`samples` points each, calling
-    /// `on_pixels(first, rgba)` with their averaged colors as bands finish.
+    /// `on_pixels(first, sums)` with their [sums](supersample::weigh) as bands finish.
     #[allow(clippy::too_many_arguments)]
     pub fn refine(
         &self,
@@ -278,11 +278,11 @@ impl GpuViewer {
                     |_, rgba| {
                         pending.extend_from_slice(rgba);
                         let whole = pending.len() / (4 * per_pixel) * 4 * per_pixel;
-                        let colors = supersample::average(&pending[..whole], 4, per_pixel);
+                        let sums = supersample::weigh(&pending[..whole], per_pixel);
                         pending.drain(..whole);
-                        let count = (colors.len() / 4) as u32;
-                        let colors = js_sys::Uint8Array::from(&colors[..]);
-                        let _ = on_pixels.call2(&JsValue::NULL, &done.into(), &colors);
+                        let count = (whole / (4 * per_pixel)) as u32;
+                        let sums = js_sys::Float32Array::from(&sums[..]);
+                        let _ = on_pixels.call2(&JsValue::NULL, &done.into(), &sums);
                         done += count;
                     },
                 )

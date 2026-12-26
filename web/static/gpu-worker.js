@@ -98,7 +98,7 @@ self.onmessage = async ({ data: job }) => {
                 job.width, job.height, job.samples, iterations, toColoring(colors),
                 bands,
                 job.pixels, job.round,
-                (first, pixels) => self.postMessage({ kind: 'pixels', generation, first, pixels }, [pixels.buffer]),
+                (first, sums) => self.postMessage({ kind: 'pixels', generation, first, sums }, [sums.buffer]),
             );
             return;
         }

@@ -587,7 +587,8 @@ impl GpuRenderer {
         .await
     }
 
-    /// Renders arbitrary points, in pixels from the image's top left, a band at a time.
+    /// Renders arbitrary points, in pixels from the image's top left, a band at a time, with
+    /// weights like [`Renderer::render_points`].
     pub async fn render_points(
         &self,
         renderer: &Renderer,
@@ -602,7 +603,11 @@ impl GpuRenderer {
         if capacity == 0 {
             return Ok(true);
         }
-        let variant = Variant::new(renderer);
+        // The weights need the distance to the set
+        let variant = Variant {
+            track_derivative: true,
+            ..Variant::new(renderer)
+        };
         let (iterate, buffers, mut params) = self
             .prepare(renderer, variant, Output::Rgba, capacity)
             .await?;

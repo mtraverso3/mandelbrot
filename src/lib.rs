@@ -15,6 +15,7 @@ mod recolor;
 mod render;
 mod resample;
 mod scaled;
+mod weight;
 mod zoom;
 
 pub use bands::ColorBands;
@@ -38,6 +39,7 @@ pub use render::{
 };
 pub use resample::resize_lanczos3;
 pub use scaled::Scaled;
+pub use weight::{INTERIOR_POINT, point_weight};
 pub use zoom::Zoom;
 
 pub fn downsample(img: &image::RgbImage) -> image::RgbImage {

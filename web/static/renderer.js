@@ -33,10 +33,13 @@ const MEDIAN_SAMPLES = 2000;
 // As in recolor.rs
 const INTERIOR = 0xffffffff;
 const COUNT_BIAS = 16;
-const TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
-    const v = i / 255;
+// Numbers for each pixel that supersample.rs returns
+const PIXEL_SUMS = 5;
+
+function toLinear(hex) {
+    const v = parseInt(hex, 16) / 255;
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-});
+}
 
 function toSrgb(v) {
     const s = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
@@ -710,8 +713,7 @@ export function createRenderer(state, screen, host) {
             all: pixels,
             pixels,
             slots: Uint32Array.from(pixels.keys()),
-            sums: new Float32Array(pixels.length * 3),
-            weights: new Float32Array(pixels.length),
+            sums: new Float32Array(pixels.length * PIXEL_SUMS),
             unsettled: [],
             round: 0,
             roundStarted: 0,
@@ -753,20 +755,23 @@ export function createRenderer(state, screen, host) {
         dispatch();
     }
 
-    // Blends each round's colors into a running average in linear light
-    function drawPixels({ first, pixels: colors }) {
+    // Blends each round's points into a running average in linear light
+    function drawPixels({ first, sums: added }) {
         const refine = job.refine;
-        const { pixels, slots, sums, weights, image } = refine;
-        const weight = refine.samples * refine.samples;
-        const count = colors.length / 4;
+        const { pixels, slots, sums, image, round } = refine;
+        const interior = [0, 2, 4].map((at) => toLinear(state.colors.interior.slice(at, at + 2)));
+        const count = added.length / PIXEL_SUMS;
         for (let i = 0; i < count; i++) {
             const slot = slots[first + i];
             const at = pixels[first + i] * 4;
-            weights[slot] += weight;
+            const own = slot * PIXEL_SUMS;
+            for (let k = 0; k < PIXEL_SUMS; k++) sums[own + k] += added[i * PIXEL_SUMS + k];
+            const weight = sums[own + 3];
+            const inside = weight > 0 ? sums[own + 4] / (round + 1) : 1;
             let change = 0;
             for (let c = 0; c < 3; c++) {
-                sums[slot * 3 + c] += TO_LINEAR[colors[i * 4 + c]] * weight;
-                const value = toSrgb(sums[slot * 3 + c] / weights[slot]);
+                const outside = weight > 0 ? sums[own + c] / weight : 0;
+                const value = toSrgb(outside + (interior[c] - outside) * inside);
                 change += Math.abs(value - image.data[at + c]);
                 image.data[at + c] = value;
             }
