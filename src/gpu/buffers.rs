@@ -2,7 +2,7 @@
 
 use super::{GpuError, GpuRenderer, Output};
 use crate::bands::MAX_PIECES;
-use crate::bla::{self, LinearTable, Step};
+use crate::bla::{AnyTable, CurvedStep, Skip, Step, Table};
 use crate::color::MAX_STOPS;
 use crate::deep::with_shared_exponent;
 use crate::formula::{Complex, Linear, Matrix};
@@ -87,8 +87,8 @@ impl Params {
             pixel_size: ldexp(renderer.pixel_size(), renderer.unit()) as f32,
             left: left as f32,
             top: top as f32,
-            bla_levels: orbit.linear_skips().level_count() as u32 + 1,
-            max_skip_radius_sqr: orbit.linear_skips().largest_radius_sqr() as f32,
+            bla_levels: orbit.skips().level_count() as u32 + 1,
+            max_skip_radius_sqr: orbit.skips().largest_radius_sqr() as f32,
             // As on the CPU, whose perturbation renderer has no such test
             check_bulbs: (view.formula == Formula::Mandelbrot && view.zoom < PERTURBATION_ZOOM)
                 as u32,
@@ -224,16 +224,55 @@ struct SkipLayout {
     exponents: u32,
 }
 
-fn steps_size<L: Uploaded>(table: &bla::Table<Step<L>>, points: usize, deep: bool) -> usize {
+/// Bends up to this leave nothing out that f32 cannot hold.
+const MAX_BEND: f64 = 1e30;
+
+/// Steps as the shader takes them.
+trait UploadedStep: Skip<Linear: Uploaded> {
+    /// `Maps` in the shader
+    type Maps: Pod;
+    /// This step as far as the shader can follow it.
+    fn fitted(&self) -> Self;
+    /// The maps, with these in place of `a` and `b`.
+    fn maps(&self, a: Entries<Self>, b: Entries<Self>) -> Self::Maps;
+}
+
+type Entries<S> = <<S as Skip>::Linear as Uploaded>::Entries;
+
+impl UploadedStep for CurvedStep {
+    type Maps = [[f32; 2]; 4];
+
+    fn fitted(&self) -> Self {
+        self.straightened(MAX_BEND)
+    }
+
+    fn maps(&self, a: [f32; 2], b: [f32; 2]) -> Self::Maps {
+        [a, b, self.bend().entries(), [0.0; 2]]
+    }
+}
+
+impl UploadedStep for Step<Matrix> {
+    type Maps = [[[f32; 2]; 2]; 2];
+
+    fn fitted(&self) -> Self {
+        *self
+    }
+
+    fn maps(&self, a: [[f32; 2]; 2], b: [[f32; 2]; 2]) -> Self::Maps {
+        [a, b]
+    }
+}
+
+fn steps_size<S: UploadedStep>(table: &Table<S>, points: usize, deep: bool) -> usize {
     let steps: usize = table.levels_within(points).map(<[_]>::len).sum();
-    let maps = 2 * size_of::<L::Entries>();
+    let maps = size_of::<S::Maps>();
     let deep_size = if deep { maps + 4 * WORD } else { 0 };
     steps.next_multiple_of(4) * WORD + steps * (maps + deep_size)
 }
 
 /// The steps as `bla` has them in the shader.
-fn upload_steps<L: Uploaded>(
-    table: &bla::Table<Step<L>>,
+fn upload_steps<S: UploadedStep>(
+    table: &Table<S>,
     points: usize,
     deep: bool,
 ) -> (Vec<u32>, SkipLayout) {
@@ -247,24 +286,26 @@ fn upload_steps<L: Uploaded>(
         first += level.len() as u32;
     }
 
-    let steps = || table.levels_within(points).flatten();
+    let steps = || table.levels_within(points).flatten().map(S::fitted);
     let mut words = Vec::with_capacity(steps_size(table, points, deep) / WORD);
     // The shader indexes four words at a time
     let start = |words: &Vec<u32>| (words.len() / 4) as u32;
-    words.extend(steps().map(|step| (step.radius_sqr as f32).to_bits()));
+    words.extend(steps().map(|step| (step.linear().radius_sqr as f32).to_bits()));
     words.resize(words.len().next_multiple_of(4), 0);
     layout.maps = start(&words);
     for step in steps() {
-        words.extend_from_slice(bytemuck::cast_slice(&[step.a.entries(), step.b.entries()]));
+        let Step { a, b, .. } = step.linear();
+        words.extend_from_slice(bytemuck::cast_slice(&[step.maps(a.entries(), b.entries())]));
     }
     if deep {
         layout.mantissas = start(&words);
         let mut exponents = Vec::with_capacity(4 * first as usize);
         for step in steps() {
-            let (a, a_exponent) = split_map(step.a);
-            let (b, b_exponent) = split_map(step.b);
-            let (radius, radius_exponent) = split(step.radius_sqr.sqrt());
-            words.extend_from_slice(bytemuck::cast_slice(&[a, b]));
+            let Step { a, b, radius_sqr } = *step.linear();
+            let (a, a_exponent) = split_map(a);
+            let (b, b_exponent) = split_map(b);
+            let (radius, radius_exponent) = split(radius_sqr.sqrt());
+            words.extend_from_slice(bytemuck::cast_slice(&[step.maps(a, b)]));
             exponents.extend([
                 a_exponent as u32,
                 b_exponent as u32,
@@ -320,9 +361,9 @@ pub(super) struct Needs {
 
 impl Needs {
     fn state_size(&self) -> usize {
-        match self.orbit.linear_skips() {
-            LinearTable::Complex(_) => COMPLEX_STATE_SIZE,
-            LinearTable::Matrix(_) => MATRIX_STATE_SIZE,
+        match self.orbit.skips() {
+            AnyTable::Curved(_) => COMPLEX_STATE_SIZE,
+            AnyTable::Matrix(_) => MATRIX_STATE_SIZE,
         }
     }
 }
@@ -449,18 +490,18 @@ impl Tables {
             .min(limits.max_buffer_size);
         // Bindings may not be empty, but renders that never skip read no step
         let points_to_skip = if *skip { len } else { 0 };
-        let steps_size = match orbit.linear_skips() {
-            LinearTable::Complex(table) => steps_size(table, points_to_skip, *deep),
-            LinearTable::Matrix(table) => steps_size(table, points_to_skip, *deep),
+        let steps_size = match orbit.skips() {
+            AnyTable::Curved(table) => steps_size(table, points_to_skip, *deep),
+            AnyTable::Matrix(table) => steps_size(table, points_to_skip, *deep),
         };
         let largest = steps_size.max(orbit_size(len, *deep));
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
         let points = upload_orbit(orbit, needs.max_iterations, *deep);
-        let (mut steps, skips) = match orbit.linear_skips() {
-            LinearTable::Complex(table) => upload_steps(table, points_to_skip, *deep),
-            LinearTable::Matrix(table) => upload_steps(table, points_to_skip, *deep),
+        let (mut steps, skips) = match orbit.skips() {
+            AnyTable::Curved(table) => upload_steps(table, points_to_skip, *deep),
+            AnyTable::Matrix(table) => upload_steps(table, points_to_skip, *deep),
         };
         if steps.is_empty() {
             steps.resize(4, 0);

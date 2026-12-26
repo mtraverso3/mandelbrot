@@ -10,6 +10,8 @@ use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 const EPSILON: f64 = 1.0 / (1u64 << 24) as f64;
 /// Blocks with a δ² term reach so far that they can afford to be more precise.
 const CURVED_EPSILON: f64 = 1.0 / (1u64 << 28) as f64;
+/// The largest bend, so it can take anything that f64 cannot hold close to 1.
+const MAX_BEND: f64 = 1e250;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Step<L> {
@@ -40,6 +42,9 @@ pub(crate) trait Skip: Copy + Send + Sync + PartialEq + std::fmt::Debug {
 
     /// Where δ leads without c moving, given Aδ.
     fn bent(&self, linear: Complex) -> Complex;
+
+    /// What turns Aδ into [`Self::bent`], for a δ past the range of f64.
+    fn turn(&self, linear: Complex) -> Self::Linear;
 
     /// The slope at δ, given Aδ.
     fn slope(&self, linear: Complex) -> Self::Linear;
@@ -73,18 +78,11 @@ impl AnyTable {
     }
 }
 
-/// The table of an orbit of any formula without δ² terms, which the shaders do not know.
 #[cfg(feature = "gpu")]
-pub(crate) enum LinearTable<'a> {
-    Complex(&'a Table<Step<Complex>>),
-    Matrix(&'a Table<Step<Matrix>>),
-}
-
-#[cfg(feature = "gpu")]
-impl LinearTable<'_> {
+impl AnyTable {
     pub(crate) fn level_count(&self) -> usize {
         match self {
-            Self::Complex(table) => table.levels.len(),
+            Self::Curved(table) => table.levels.len(),
             Self::Matrix(table) => table.levels.len(),
         }
     }
@@ -93,7 +91,7 @@ impl LinearTable<'_> {
     /// lowest level bounds every skip.
     pub(crate) fn largest_radius_sqr(&self) -> f64 {
         match self {
-            Self::Complex(table) => table.largest_radius_sqr(),
+            Self::Curved(table) => table.largest_radius_sqr(),
             Self::Matrix(table) => table.largest_radius_sqr(),
         }
     }
@@ -128,16 +126,12 @@ macro_rules! tabled {
 tabled!(Curved: CurvedStep, Matrix: Step<Matrix>);
 
 impl<S: Skip> Table<S> {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self { levels: Vec::new() }
     }
 
     /// Covers the rest of `orbit`, whose start this table was built from.
-    pub(crate) fn extend<M: Map<Linear = S::Linear>>(
-        &mut self,
-        orbit: &[Complex],
-        max_offset: f64,
-    ) {
+    fn extend<M: Map<Linear = S::Linear>>(&mut self, orbit: &[Complex], max_offset: f64) {
         // Z_0 = 0 cannot be skipped over, and the last point may already have escaped
         let end = orbit.len().saturating_sub(1).max(1);
         let (pairs, _) = orbit[1..end].as_chunks::<2>();
@@ -259,8 +253,38 @@ impl<L: Linear> Skip for Step<L> {
     }
 
     #[inline(always)]
+    fn turn(&self, _: Complex) -> L {
+        L::ONE
+    }
+
+    #[inline(always)]
     fn slope(&self, _: Complex) -> L {
         self.a
+    }
+}
+
+impl CurvedStep {
+    /// The same step without its δ² term if that is above `most`, as it is past points close to
+    /// 0. It then only holds where the term is negligible.
+    pub(crate) fn straightened(mut self, most: f64) -> Self {
+        let bend = self.bend.norm();
+        if bend <= most {
+            return self;
+        }
+        let farthest = CURVED_EPSILON / (bend * self.linear.a.norm());
+        let farthest_sqr = if farthest.is_finite() {
+            farthest * farthest
+        } else {
+            0.0
+        };
+        self.linear.radius_sqr = self.linear.radius_sqr.min(farthest_sqr);
+        self.bend = (0.0, 0.0);
+        self
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn bend(&self) -> Complex {
+        self.bend
     }
 }
 
@@ -278,6 +302,7 @@ impl Skip for CurvedStep {
             },
             bend: inverse.after(inverse),
         }
+        .straightened(MAX_BEND)
     }
 
     fn then(&self, next: &Self, max_offset: f64) -> Self {
@@ -292,8 +317,9 @@ impl Skip for CurvedStep {
         // Limits of |w| for the δ³ and δ⁴ terms to be negligible, and for the bend not to take
         // over, which bounds how far the slope can turn
         let ratio = y_slope / x_bend;
-        let cubic = (CURVED_EPSILON / (2.0 * y_bend) * ratio).sqrt();
-        let quartic = (CURVED_EPSILON / y_bend * ratio * ratio).cbrt();
+        // Roots of each factor, as their products can be too small for f64
+        let cubic = (CURVED_EPSILON / (2.0 * y_bend)).sqrt() * ratio.sqrt();
+        let quartic = (CURVED_EPSILON / y_bend).cbrt() * ratio.cbrt().powi(2);
         let farthest = cubic.min(quartic).min(ratio / 2.0);
         let within = (farthest / (x_slope * y_slope)).min(x.radius_sqr.sqrt());
         // What the first half can make of an offset has to be within reach of the second
@@ -303,11 +329,10 @@ impl Skip for CurvedStep {
 
         // The term in both δ and δc has to be negligible as well
         let is_separable = 2.0 * y_bend * y_slope * offset <= CURVED_EPSILON;
-        let is_valid = is_separable && (a.norm() + bend.norm() + radius).is_finite();
-        let (radius, bend) = if is_valid {
-            (radius.max(0.0), bend)
+        let radius = if is_separable && (a.norm() + radius).is_finite() {
+            radius.max(0.0)
         } else {
-            (0.0, (0.0, 0.0))
+            0.0
         };
         Self {
             linear: Step {
@@ -317,6 +342,7 @@ impl Skip for CurvedStep {
             },
             bend,
         }
+        .straightened(MAX_BEND)
     }
 
     #[inline(always)]
@@ -327,6 +353,11 @@ impl Skip for CurvedStep {
     #[inline(always)]
     fn bent(&self, linear: Complex) -> Complex {
         linear.plus(self.bend.apply(linear).apply(linear))
+    }
+
+    #[inline(always)]
+    fn turn(&self, linear: Complex) -> Complex {
+        self.bend.apply(linear).plus(Linear::ONE)
     }
 
     #[inline(always)]
@@ -460,15 +491,32 @@ mod tests {
     fn curved_steps_reach_further_than_linear_ones() {
         let orbit: Vec<Complex> = (0..9).map(|i| (0.1 * i as f64, 0.2)).collect();
         let curved = built::<Mandelbrot>(&orbit, 0.0);
-        let mut linear = Table::<Step<Complex>>::new();
-        linear.extend::<Mandelbrot>(&orbit, 0.0);
-        for (curved, linear) in curved
-            .levels
+        let singles = orbit[1..]
             .iter()
-            .flatten()
-            .zip(linear.levels.iter().flatten())
-        {
+            .map(|&z| Step::<Complex>::single::<Mandelbrot>(z));
+        let singles: Vec<_> = singles.collect();
+        for (curved, pair) in curved.levels[0].iter().zip(singles.as_chunks::<2>().0) {
+            let linear = pair[0].then(&pair[1], 0.0);
             assert!(curved.linear.radius_sqr > 1e4 * linear.radius_sqr);
+        }
+    }
+
+    #[test]
+    fn blocks_past_points_close_to_zero_still_reach_far() {
+        for close in [1e-100, 1e-130, 1e-140] {
+            let orbit = [
+                (0.0, 0.0),
+                (0.5, 0.0),
+                (close, 0.0),
+                (0.5, 0.0),
+                (0.5, 0.0),
+                (0.5, 0.0),
+            ];
+            let table = built::<Mandelbrot>(&orbit, 0.0);
+            let block = table.levels[1][0];
+            // They reach to where the point is
+            let radius = block.linear.radius_sqr.sqrt();
+            assert!(radius > 1e-3 * CURVED_EPSILON * close && radius < 2.0 * close);
         }
     }
 
