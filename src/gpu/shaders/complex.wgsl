@@ -5,10 +5,27 @@ alias Linear = vec2<f32>;
 
 const ONE: Linear = vec2(1.0, 0.0);
 
+/// A skip takes an offset d to w + bend w^2 + b dc, where w = a d.
+struct Maps {
+    a: Linear,
+    b: Linear,
+    bend: vec2<f32>,
+}
+
 /// The maps of `step` in the part of the skip table that begins at `start`.
 fn maps_at(start: u32, step: u32) -> Maps {
-    let maps = bitcast<vec4<f32>>(bla[start + step]);
-    return Maps(maps.xy, maps.zw);
+    let maps = bitcast<vec4<f32>>(bla[start + 2u * step]);
+    return Maps(maps.xy, maps.zw, bitcast<vec4<f32>>(bla[start + 2u * step + 1u]).xy);
+}
+
+/// w + bend w^2, given w times any power of two, which it is returned in too.
+fn bent(skip: Maps, w: vec2<f32>, w_scaled: vec2<f32>) -> vec2<f32> {
+    return w_scaled + mul(mul(skip.bend, w), w_scaled);
+}
+
+/// The derivative of a skip by its offset, given w.
+fn skip_slope(skip: Maps, w: vec2<f32>) -> Linear {
+    return mul(skip.a, ONE + 2.0 * mul(skip.bend, w));
 }
 
 fn apply(map: Linear, v: vec2<f32>) -> vec2<f32> {

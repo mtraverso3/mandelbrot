@@ -111,12 +111,6 @@ fn orbit_point(m: u32) -> vec2<f32> {
     return bitcast<vec2<f32>>(orbit[m]);
 }
 
-/// What a skip of `step` multiplies the offset and c's offset by.
-struct Maps {
-    a: Linear,
-    b: Linear,
-}
-
 fn skip_radius_sqr(step: u32) -> f32 {
     return bitcast<f32>(bla[step >> 2u][step & 3u]);
 }

@@ -86,20 +86,23 @@ fn iterate(
         if level >= 0 {
             let at = params.skips[level].x + ((state.m - 1u) >> u32(level));
             let skip = maps_at(params.skip_maps, at);
-            let next = apply(skip.a, state.delta) + apply(skip.b, dc);
+            let w = apply(skip.a, state.delta);
+            let next = bent(skip, w, w) + apply(skip.b, dc);
             if DEEP && needs_exponent(next) {
-                state = store_delta(state, deep_skip(deep_maps(at), Fx(state.delta, 0), deep_offset(pixel)));
+                let deep = deep_maps(at);
+                let deep_w = fx_apply(deep.mantissas.a, deep.a_exponent, Fx(state.delta, 0));
+                state = store_delta(state, deep_skip(deep, deep_w, deep_offset(pixel)));
             } else {
                 state.delta = next;
             }
-            if DETECT_INTERIOR && contract(&state, skip.a, 0) {
+            if DETECT_INTERIOR && contract(&state, skip_slope(skip, w), 0) {
                 state = finish_interior(state, index);
                 break;
             }
             if TRACK_DERIVATIVE {
                 // Normalized first so the product with a large A stays finite
                 state = normalize_derivative(state);
-                state.derivative = after(skip.a, state.derivative) + skip.b * exp2_neg(state.exponent);
+                state.derivative = after(skip_slope(skip, w), state.derivative) + skip.b * exp2_neg(state.exponent);
             }
             state.m += 1u << u32(level);
             state.n += 1u << u32(level);
