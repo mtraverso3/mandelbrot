@@ -60,6 +60,82 @@ suite('views', { timeout: 60_000 }, () => {
         assert.deepEqual(measured.formatted, ['1.000', '2.634e+7', '1.000e+1000', '1.000e+1000']);
         await page.close();
     });
+
+    test('brings in keyframes gradually during auto zoom', async () => {
+        const page = await viewer.open();
+        const { largestStep, center, corner } = await page.evaluate(async () => {
+            const load = (name) => import(new URL(name, document.querySelector('script[src]').src));
+            const [{ createAutoZoom }, { createScreen }, { rectIn }] = await Promise.all(
+                ['autozoom.js', 'screen.js', 'view.js'].map(load),
+            );
+            // Keyframes are alternately black and white, and come half a second after their request
+            let now = 0;
+            let refresh;
+            const arriving = [];
+            performance.now = () => now;
+            window.requestAnimationFrame = (callback) => {
+                refresh = callback;
+            };
+            const picture = (color) => {
+                const canvas = Object.assign(document.createElement('canvas'), { width: 60, height: 40 });
+                const context = canvas.getContext('2d');
+                context.fillStyle = color;
+                context.fillRect(0, 0, 60, 40);
+                return canvas;
+            };
+            const canvas = picture('black');
+            const screen = createScreen(canvas);
+            let view = { fractal: 'mandelbrot', x: '0', y: '1', zoom: '1' };
+            screen.keep(view);
+            const start = view;
+            let count = 0;
+            const zoom = createAutoZoom({
+                ...screen,
+                view: () => start,
+                show: (shown) => {
+                    view = shown;
+                },
+                size: () => canvas,
+                rectIn: (source, shown) => rectIn(source, shown, canvas),
+                renderKeyframe: (rendered) => new Promise((resolve) => {
+                    const color = count++ % 2 ? 'black' : 'white';
+                    arriving.push({ at: now + 500, arrive: () => resolve({ canvas: picture(color), view: rendered }) });
+                }),
+                keyframeScale: () => 1,
+                lastRenderSeconds: () => 0.5,
+                speed: () => 1.4,
+                onChange: () => {},
+                onEnd: () => {},
+            });
+            zoom.start({ ...start, zoom: '1000' });
+            const shades = () => canvas.getContext('2d').getImageData(0, 0, 60, 40).data.filter((_, i) => i % 4 === 0);
+            let last = shades();
+            let largestStep = 0;
+            const center = [];
+            const corner = [];
+            for (let i = 0; i < 300; i++) {
+                now += 1000 / 60;
+                while (arriving[0]?.at <= now) {
+                    arriving.shift().arrive();
+                    await new Promise((resolve) => setTimeout(resolve));
+                }
+                refresh(now);
+                const next = shades();
+                largestStep = Math.max(largestStep, ...next.map((shade, pixel) => Math.abs(shade - last[pixel])));
+                last = next;
+                center.push(next[20 * 60 + 30]);
+                corner.push(next[0]);
+            }
+            return { largestStep, center, corner };
+        });
+        assert.ok(largestStep < 30, `a pixel changed by ${largestStep} at once`);
+        // The first keyframe is white
+        const whiteAt = (shades) => shades.findIndex((shade) => shade > 200);
+        assert.ok(whiteAt(center) > 0);
+        assert.ok(whiteAt(corner) > whiteAt(center) + 20, 'shows in the center well before the corners');
+        assert.deepEqual(page.errors, []);
+        await page.close();
+    });
 });
 
 for (const gpu of [false, true]) {

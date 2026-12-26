@@ -36,14 +36,23 @@ export function createScreen(canvas) {
         context.fillRect(0, 0, canvas.width, canvas.height);
     }
 
-    // Draws `view` by stretching the finished render `source` over it
-    function drawFrom(source, view, alpha = 1) {
+    // Draws `view` by stretching the finished render `source` over it, except for a `hidden` part,
+    // `{ left, top, right, bottom }`, that something else will cover
+    function drawFrom(source, view, alpha = 1, hidden = null) {
         const rect = rectIn(source, view, canvas);
+        context.save();
+        if (hidden && hidden.right > hidden.left && hidden.bottom > hidden.top) {
+            const { left, top, right, bottom } = hidden;
+            context.beginPath();
+            context.rect(0, 0, canvas.width, canvas.height);
+            context.rect(left, top, right - left, bottom - top);
+            context.clip('evenodd');
+        }
         context.globalAlpha = alpha;
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
         context.drawImage(source.canvas, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
-        context.globalAlpha = 1;
+        context.restore();
     }
 
     // Stretches the frames over the new view, sharpest on top, so repeated zooms never resample
@@ -78,11 +87,6 @@ export function createScreen(canvas) {
         return latest ? { ...latest, canvas: copyOf(latest.canvas) } : null;
     }
 
-    // Makes `frame` the render that later zooms stretch
-    function adopt(frame) {
-        frames = [frame];
-    }
-
     // Fits the canvas to its size on the page at `scale` pixels per CSS pixel, returning whether
     // that changed it
     function resize(scale) {
@@ -100,5 +104,5 @@ export function createScreen(canvas) {
         return true;
     }
 
-    return { canvas, context, keep, addFrame, clear, drawFrom, reproject, covers, finished, adopt, resize };
+    return { canvas, context, keep, addFrame, clear, drawFrom, reproject, covers, finished, resize };
 }

@@ -110,10 +110,10 @@ const cycle = createCycle({
 
 const wrap = (shift) => shift - Math.floor(shift);
 
-// The keyframe on screen becomes the render later zooms stretch
+// The picture on screen becomes the render later zooms stretch
 function stopAutoZoom() {
-    const frame = autoZoom.stop();
-    if (frame) screen.adopt(frame);
+    const bands = autoZoom.stop();
+    if (bands) screen.keep(state.view, bands);
 }
 
 function toggleAutoZoom() {
