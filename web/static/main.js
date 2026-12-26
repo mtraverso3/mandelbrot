@@ -24,7 +24,7 @@ const REVOKE_AFTER_MS = 60000;
 // Color positions in one cycle of a palette, as in color.rs
 const BANDS_PER_CYCLE = 16;
 
-const state = {
+const state = new Proxy({
     view: null,
     preset: 'mandelbrot',
     iterations: url.DEFAULT_ITERATIONS,
@@ -35,7 +35,13 @@ const state = {
     // The color bands on screen, as in bands.js, which the next render carries on from so points
     // keep their colors while zooming; null to choose them afresh
     bands: null,
-};
+}, {
+    set(target, key, value) {
+        target[key] = value;
+        if (key === 'view' || key === 'colors') julia.update();
+        return true;
+    },
+});
 
 const canvas = document.getElementById('view');
 const screen = createScreen(canvas);

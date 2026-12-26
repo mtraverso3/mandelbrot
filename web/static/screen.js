@@ -70,18 +70,23 @@ export function createScreen(canvas) {
         const matches = (frame) => sameBands(frame.bands, bands);
         const sharpness = (frame) => Math.log2(frame.canvas.width) + depthOf(frame.view);
         const order = (a, b) => matches(a) - matches(b) || sharpness(a) - sharpness(b);
-        for (const frame of [...frames].sort(order)) drawFrom(frame, to);
+        const drawn = [...frames].sort(order);
+        // What lies below one that fills the canvas stays hidden
+        const top = drawn.findLastIndex((frame) => fills(frame, to));
+        for (const frame of drawn.slice(Math.max(top, 0))) drawFrom(frame, to);
     }
 
     // Whether a frame covers `view`, but for rounding, magnified at most `most` times
-    function covers(view, most = Infinity) {
-        return frames.some((frame) => {
-            const rect = rectIn(frame, view, canvas);
-            return rect.x >= -COVER_TOLERANCE && rect.y >= -COVER_TOLERANCE
-                && rect.x + rect.width <= frame.canvas.width + COVER_TOLERANCE
-                && rect.y + rect.height <= frame.canvas.height + COVER_TOLERANCE
-                && canvas.width / rect.width <= most;
-        });
+    function covers(view, most) {
+        return frames.some((frame) => fills(frame, view, most));
+    }
+
+    function fills(frame, view, most = Infinity) {
+        const rect = rectIn(frame, view, canvas);
+        return rect.x >= -COVER_TOLERANCE && rect.y >= -COVER_TOLERANCE
+            && rect.x + rect.width <= frame.canvas.width + COVER_TOLERANCE
+            && rect.y + rect.height <= frame.canvas.height + COVER_TOLERANCE
+            && canvas.width / rect.width <= most;
     }
 
     // A copy of the latest frame, or null before the first

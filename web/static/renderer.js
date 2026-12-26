@@ -24,6 +24,8 @@ const SHIFT_TOLERANCE = 0.01;
 const GPU_AUTO_SAMPLES = 3;
 const CPU_AUTO_SAMPLES = 2;
 const MAX_REFINE_ROUNDS = 16;
+// Rounds after the first go on for up to this long, or slow devices would be busy for minutes
+const REFINE_IDLE_MS = 5000;
 // Summed channel change below which a pixel stops getting more points
 const SETTLED = 4;
 // Points that tell which color is in the middle
@@ -712,6 +714,9 @@ export function createRenderer(state, screen, host) {
             weights: new Float32Array(pixels.length),
             unsettled: [],
             round: 0,
+            roundStarted: 0,
+            // When the first round was done
+            idleSince: 0,
             image,
             target,
             done: 0,
@@ -722,6 +727,7 @@ export function createRenderer(state, screen, host) {
     function dispatchRefine() {
         const { pass, bands, samples, pixels, round } = job.refine;
         job.refine.done = 0;
+        job.refine.roundStarted = performance.now();
         const task = {
             generation,
             kind: 'refine',
@@ -777,13 +783,18 @@ export function createRenderer(state, screen, host) {
     // Keeps adding points to unsettled pixels of the view on screen until they settle
     function finishRound() {
         const refine = job.refine;
+        const now = performance.now();
         if (refine.round === 0) {
+            refine.idleSince = now;
             finishPass(refine.pass);
         } else {
             last.frame = screen.keep(state.view, refine.bands);
         }
+        // As long as this one took for each pixel
+        const nextRound = (now - refine.roundStarted) * (refine.unsettled.length / refine.pixels.length);
         const more = refine.pass === 'full' && host.refineIdle()
-            && refine.round + 1 < MAX_REFINE_ROUNDS && refine.unsettled.length;
+            && refine.round + 1 < MAX_REFINE_ROUNDS && refine.unsettled.length
+            && now + nextRound - refine.idleSince <= REFINE_IDLE_MS;
         if (!more) {
             refine.finished = true;
             return;
