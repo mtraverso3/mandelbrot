@@ -3,7 +3,7 @@
 //! Folds are linear on either side of a crease, so the same perturbation theory serves them all,
 //! only with real 2x2 matrices in place of complex derivatives.
 
-use crate::bla::Tabled;
+use crate::bla::{CurvedStep, Step, Tabled};
 use crate::scaled::Scaled;
 use num_bigint::BigInt;
 use num_traits::Signed;
@@ -327,7 +327,8 @@ pub(crate) trait Map: Copy + Send + Sync {
     const REAL: Fold;
     const IMAGINARY: Fold;
     const FORMULA: Formula;
-    type Linear: Tabled;
+    type Linear: Linear;
+    type Skip: Tabled<Linear = Self::Linear>;
 
     /// The derivative of a step at z.
     fn slope(z: Complex) -> Self::Linear;
@@ -382,6 +383,7 @@ impl Map for Mandelbrot {
     const IMAGINARY: Fold = Fold::Keep;
     const FORMULA: Formula = Formula::Mandelbrot;
     type Linear = Complex;
+    type Skip = CurvedStep;
 
     #[inline(always)]
     fn slope(z: Complex) -> Complex {
@@ -403,6 +405,7 @@ macro_rules! folded {
             const IMAGINARY: Fold = Fold::$imaginary;
             const FORMULA: Formula = Formula::$name;
             type Linear = Matrix;
+            type Skip = Step<Matrix>;
 
             #[inline(always)]
             fn slope((x, y): Complex) -> Matrix {

@@ -1,12 +1,16 @@
-use crate::bla::{self, Tabled};
+use crate::bla::{AnyTable, Skip, Tabled};
+#[cfg(feature = "gpu")]
+use crate::bla::{LinearTable, Step, Table};
 use crate::deep::{Big, with_shared_exponent};
+#[cfg(feature = "gpu")]
+use crate::formula::Mandelbrot;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
 use crate::scaled::Scaled;
 use crate::{Coordinate, Formula, Viewport, Zoom};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const GUARD_BITS: u32 = 96;
 /// Zooming into a view uses up its orbit's guard bits, down to this many.
@@ -64,9 +68,12 @@ pub struct ReferenceOrbit {
     tiny: Vec<TinyPoint>,
     /// The derivative of the last point by c
     slope: Big<Matrix>,
-    /// The largest offset from the reference that `bla` is valid for
+    /// The largest offset from the reference that the tables are valid for
     reach: f64,
-    bla: bla::AnyTable,
+    /// The table, once something needs it
+    skips: OnceLock<AnyTable>,
+    #[cfg(feature = "gpu")]
+    linear_skips: OnceLock<Table<Step<Complex>>>,
 }
 
 /// A point of an orbit that is too close to 0 for f64, as a mantissa and an exponent of 2 for
@@ -136,8 +143,6 @@ impl ReferenceOrbit {
         points: Vec<(f64, f64)>,
         tiny: Vec<TinyPoint>,
     ) -> Self {
-        let mut bla = bla::AnyTable::new(formula);
-        bla.extend(formula, &points, reach);
         let mut orbit = Self {
             formula,
             slope: Big::new(Matrix::ZERO, 0),
@@ -145,10 +150,12 @@ impl ReferenceOrbit {
             center_y,
             frac_bits,
             last: None,
-            bla,
             points,
             tiny,
             reach,
+            skips: OnceLock::new(),
+            #[cfg(feature = "gpu")]
+            linear_skips: OnceLock::new(),
         };
         for m in 0..orbit.points.len() - 1 {
             orbit.slope = orbit.next_slope(m);
@@ -230,13 +237,17 @@ impl ReferenceOrbit {
             self.points.push((x, y));
         }
         self.last = Some((zr, zi));
-        self.bla.extend(self.formula, &self.points, self.reach);
+        if let Some(skips) = self.skips.get_mut() {
+            skips.extend(self.formula, &self.points, self.reach);
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(skips) = self.linear_skips.get_mut() {
+            skips.extend::<Mandelbrot>(&self.points, self.reach);
+        }
     }
 
     /// The same orbit with a table for offsets up to `reach`.
     fn reaching(&self, reach: f64) -> Self {
-        let mut bla = bla::AnyTable::new(self.formula);
-        bla.extend(self.formula, &self.points, reach);
         Self {
             formula: self.formula,
             center_x: self.center_x.clone(),
@@ -247,7 +258,9 @@ impl ReferenceOrbit {
             tiny: self.tiny.clone(),
             slope: self.slope,
             reach,
-            bla,
+            skips: OnceLock::new(),
+            #[cfg(feature = "gpu")]
+            linear_skips: OnceLock::new(),
         }
     }
 
@@ -337,8 +350,24 @@ impl ReferenceOrbit {
         self.formula
     }
 
-    pub(crate) fn bla(&self) -> &bla::AnyTable {
-        &self.bla
+    pub(crate) fn skips(&self) -> &AnyTable {
+        self.skips.get_or_init(|| {
+            let mut skips = AnyTable::new(self.formula);
+            skips.extend(self.formula, &self.points, self.reach);
+            skips
+        })
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn linear_skips(&self) -> LinearTable<'_> {
+        if self.formula != Formula::Mandelbrot {
+            return LinearTable::Matrix(Tabled::table(self.skips()));
+        }
+        LinearTable::Complex(self.linear_skips.get_or_init(|| {
+            let mut skips = Table::new();
+            skips.extend::<Mandelbrot>(&self.points, self.reach);
+            skips
+        }))
     }
 
     pub(crate) fn escape<const TRACK_DERIVATIVE: bool>(
@@ -435,7 +464,7 @@ impl ReferenceOrbit {
         dc: Complex,
         max_iterations: usize,
     ) -> Outcome {
-        let table = M::Linear::table(&self.bla);
+        let table = M::Skip::table(self.skips());
         let orbit = &self.points;
         let last = orbit.len() - 1;
         let Progress {
@@ -473,12 +502,14 @@ impl ReferenceOrbit {
                     save!();
                 }
             }
-            if let Some((step, length)) = skip {
-                (dr, di) = step.a.apply((dr, di)).plus(step.b.apply(dc));
+            if let Some((skip, length)) = skip {
+                let step = skip.linear();
+                let linear = step.a.apply((dr, di));
+                (dr, di) = skip.bent(linear).plus(step.b.apply(dc));
                 if TRACK_DERIVATIVE {
-                    derivative = step.a.after(derivative).plus(step.b);
+                    derivative = skip.slope(linear).after(derivative).plus(step.b);
                 }
-                if DETECT_INTERIOR && contraction.multiply(step.a) {
+                if DETECT_INTERIOR && contraction.multiply(skip.slope(linear)) {
                     return Outcome::Interior;
                 }
                 m += length;
@@ -916,6 +947,7 @@ mod tests {
         for (x, y) in [(-0.1, 0.1), (-1.2494989, 0.030333), (0.2501, 0.0)] {
             let view = Viewport::from_f64(x, y, 1e12);
             let short = ReferenceOrbit::compute(&view, 200, 1.0);
+            short.skips();
             let extended = short
                 .extended(700, short.reach.into())
                 .unwrap()
@@ -924,7 +956,7 @@ mod tests {
             let direct = ReferenceOrbit::compute(&view, 3000, 1.0);
             assert_eq!(extended.points, direct.points);
             assert_eq!(extended.last, direct.last);
-            assert_eq!(extended.bla, direct.bla);
+            assert_eq!(extended.skips(), direct.skips());
         }
     }
 
@@ -941,7 +973,7 @@ mod tests {
             orbit.tiny.clone(),
         ));
         assert_eq!(rebuilt.points, orbit.points);
-        assert_eq!(rebuilt.bla, orbit.bla);
+        assert_eq!(rebuilt.skips(), orbit.skips());
         assert!(rebuilt.serving(&view, 400, 0.5).is_some());
         assert!(rebuilt.serving(&view, 450, 0.5).is_none());
     }
