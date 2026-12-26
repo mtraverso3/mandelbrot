@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798271216864,
+  "lastUpdate": 1798320621178,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -7626,6 +7626,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.66",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 65.41 ms, max 68.34 ms, 16 samples; AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "ddbf24b6bde5736a73734d6a0bdaa0797d6fbf27",
+          "message": "Read frames back from the GPU in Safari\n\nSafari copies the canvas without waiting for the GPU, so strips of moving\nframes could come out blank or out of date.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T13:28:25-08:00",
+          "tree_id": "909b69d77226adc95e2e1487c48fee46f77e6ae3",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/ddbf24b6bde5736a73734d6a0bdaa0797d6fbf27"
+        },
+        "date": 1798320620430,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 35.33,
+            "range": "± 3.01",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 33.20 ms, max 43.83 ms, 28 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 26.88,
+            "range": "± 4.02",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 25.30 ms, max 36.89 ms, 35 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 329.77,
+            "range": "± 3.33",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 326.89 ms, max 335.65 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 247.86,
+            "range": "± 4.68",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 247.70 ms, max 259.69 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 368.97,
+            "range": "± 6.2",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 366.77 ms, max 384.08 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 295.29,
+            "range": "± 1.31",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 292.54 ms, max 296.52 ms, 5 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 79.84,
+            "range": "± 0.39",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 79.72 ms, max 81.05 ms, 13 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 432.89,
+            "range": "± 3.89",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 430.84 ms, max 439.92 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 179.57,
+            "range": "± 0.49",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 179.08 ms, max 180.27 ms, 3 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 72.48,
+            "range": "± 0.76",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 71.36 ms, max 74.42 ms, 14 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 49.15,
+            "range": "± 0.74",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 48.98 ms, max 51.77 ms, 21 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 75.7,
+            "range": "± 0.89",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 74.54 ms, max 77.76 ms, 14 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 9.03,
+            "range": "± 0.3",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 8.60 ms, max 9.94 ms, 50 samples; Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 48.76,
+            "range": "± 0.92",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 48.29 ms, max 51.98 ms, 21 samples; Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
