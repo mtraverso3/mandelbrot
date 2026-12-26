@@ -61,9 +61,24 @@ suite('views', { timeout: 60_000 }, () => {
         await page.close();
     });
 
-    async function zoomOnKeyframes(overlaps) {
+    test('brings in keyframes gradually during auto zoom', async () => {
         const page = await viewer.open();
-        const seen = await page.evaluate(async (overlaps) => {
+        // As Safari draws more of a picture than there is
+        await page.evaluate(() => {
+            const { prototype } = CanvasRenderingContext2D;
+            const { drawImage } = prototype;
+            prototype.drawImage = function (image, x, y, width, height, ...to) {
+                if (!to.length) {
+                    drawImage.call(this, ...arguments);
+                    return;
+                }
+                const [left, top] = [Math.max(x, 0), Math.max(y, 0)];
+                const right = Math.min(x + width, image.width);
+                const bottom = Math.min(y + height, image.height);
+                drawImage.call(this, image, left, top, right - left, bottom - top, ...to);
+            };
+        });
+        const { largestStep, center, corner } = await page.evaluate(async () => {
             const load = (name) => import(new URL(name, document.querySelector('script[src]').src));
             const [{ createAutoZoom }, { createScreen }, { rectIn }] = await Promise.all(
                 ['autozoom.js', 'screen.js', 'view.js'].map(load),
@@ -103,7 +118,6 @@ suite('views', { timeout: 60_000 }, () => {
                 }),
                 keyframeScale: () => 1,
                 lastRenderSeconds: () => 0.5,
-                overlaps: () => overlaps,
                 speed: () => 1.4,
                 onChange: () => {},
                 onEnd: () => {},
@@ -128,25 +142,14 @@ suite('views', { timeout: 60_000 }, () => {
                 corner.push(next[0]);
             }
             return { largestStep, center, corner };
-        }, overlaps);
-        assert.deepEqual(page.errors, []);
-        await page.close();
-        assert.ok(seen.largestStep < 30, `a pixel changed by ${seen.largestStep} at once`);
+        });
+        assert.ok(largestStep < 30, `a pixel changed by ${largestStep} at once`);
         // The first keyframe is white
         const whiteAt = (shades) => shades.findIndex((shade) => shade > 200);
-        return { center: whiteAt(seen.center), corner: whiteAt(seen.corner) };
-    }
-
-    test('brings in keyframes from the center during auto zoom', async () => {
-        const { center, corner } = await zoomOnKeyframes(true);
-        assert.ok(center > 0);
-        assert.ok(corner > center + 20, 'shows in the center well before the corners');
-    });
-
-    test('replaces the whole picture during auto zoom where keyframes do not overlap', async () => {
-        const { center, corner } = await zoomOnKeyframes(false);
-        assert.ok(center > 0);
-        assert.equal(corner, center);
+        assert.ok(whiteAt(center) > 0);
+        assert.ok(whiteAt(corner) > whiteAt(center) + 20, 'shows in the center well before the corners');
+        assert.deepEqual(page.errors, []);
+        await page.close();
     });
 });
 

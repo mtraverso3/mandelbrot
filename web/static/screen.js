@@ -54,7 +54,19 @@ export function createScreen(canvas) {
         context.globalAlpha = alpha;
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
-        context.drawImage(source.canvas, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+        // Safari stretches a picture over the whole canvas if asked for more than there is of it, so
+        // this only asks for what lies in it
+        const left = Math.max(rect.x, 0);
+        const top = Math.max(rect.y, 0);
+        const width = Math.min(rect.x + rect.width, source.canvas.width) - left;
+        const height = Math.min(rect.y + rect.height, source.canvas.height) - top;
+        if (width > 0 && height > 0) {
+            const scale = canvas.width / rect.width;
+            context.drawImage(
+                source.canvas, left, top, width, height,
+                (left - rect.x) * scale, (top - rect.y) * scale, width * scale, height * scale,
+            );
+        }
         context.restore();
     }
 
