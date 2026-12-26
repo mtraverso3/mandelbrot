@@ -6,7 +6,7 @@
 //! as far.
 
 use crate::Zoom;
-use crate::bla::Tabled;
+use crate::bla::{Skip, Tabled};
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::perturbation::{INTERIOR_CONTRACTION, ReferenceOrbit};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
@@ -168,7 +168,7 @@ impl ReferenceOrbit {
         unit: i32,
         max_iterations: usize,
     ) -> Outcome {
-        let table = M::Linear::table(self.bla());
+        let table = M::Skip::table(self.skips());
         let orbit = self.points_within(usize::MAX);
         let last = orbit.len() - 1;
         let dc = Big::new(dc, unit);
@@ -192,17 +192,24 @@ impl ReferenceOrbit {
                 .then(|| table.lookup(m, d.norm_sqr(), max_iterations - n))
                 .flatten();
             let exact = |delta: Option<Big<Complex>>| delta.unwrap_or(Big::new(d, 0));
-            if let Some((step, length)) = skip {
+            if let Some((skip, length)) = skip {
                 // Next to offsets this large, that of the pixel is far below rounding
-                delta = step.a.apply(d);
+                let step = skip.linear();
+                let linear = step.a.apply(d);
+                delta = skip.bent(linear);
                 if small.is_some() || is_small(delta) {
-                    let next = exact(small).mapped(step.a).plus(dc.mapped(step.b));
-                    (small, delta) = stored(next);
+                    let next = if is_small(linear) {
+                        exact(small).mapped(step.a)
+                    } else {
+                        Big::new(delta, 0)
+                    };
+                    (small, delta) = stored(next.plus(dc.mapped(step.b)));
                 }
+                let slope = skip.slope(linear);
                 if TRACK_DERIVATIVE {
-                    derivative = derivative.then(step.a, 0).plus(Big::new(step.b, 0));
+                    derivative = derivative.then(slope, 0).plus(Big::new(step.b, 0));
                 }
-                if DETECT_INTERIOR && contraction.multiply(step.a, 0) {
+                if DETECT_INTERIOR && contraction.multiply(slope, 0) {
                     return Outcome::Interior;
                 }
                 m += length;

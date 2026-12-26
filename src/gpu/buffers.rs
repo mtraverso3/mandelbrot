@@ -2,7 +2,7 @@
 
 use super::{GpuError, GpuRenderer, Output};
 use crate::bands::MAX_PIECES;
-use crate::bla::{self, AnyTable};
+use crate::bla::{self, LinearTable, Step};
 use crate::color::MAX_STOPS;
 use crate::deep::with_shared_exponent;
 use crate::formula::{Complex, Linear, Matrix};
@@ -87,8 +87,8 @@ impl Params {
             pixel_size: ldexp(renderer.pixel_size(), renderer.unit()) as f32,
             left: left as f32,
             top: top as f32,
-            bla_levels: orbit.bla().level_count() as u32 + 1,
-            max_skip_radius_sqr: orbit.bla().largest_radius_sqr() as f32,
+            bla_levels: orbit.linear_skips().level_count() as u32 + 1,
+            max_skip_radius_sqr: orbit.linear_skips().largest_radius_sqr() as f32,
             // As on the CPU, whose perturbation renderer has no such test
             check_bulbs: (view.formula == Formula::Mandelbrot && view.zoom < PERTURBATION_ZOOM)
                 as u32,
@@ -224,7 +224,7 @@ struct SkipLayout {
     exponents: u32,
 }
 
-fn steps_size<L: Uploaded>(table: &bla::Table<L>, points: usize, deep: bool) -> usize {
+fn steps_size<L: Uploaded>(table: &bla::Table<Step<L>>, points: usize, deep: bool) -> usize {
     let steps: usize = table.levels_within(points).map(<[_]>::len).sum();
     let maps = 2 * size_of::<L::Entries>();
     let deep_size = if deep { maps + 4 * WORD } else { 0 };
@@ -233,7 +233,7 @@ fn steps_size<L: Uploaded>(table: &bla::Table<L>, points: usize, deep: bool) -> 
 
 /// The steps as `bla` has them in the shader.
 fn upload_steps<L: Uploaded>(
-    table: &bla::Table<L>,
+    table: &bla::Table<Step<L>>,
     points: usize,
     deep: bool,
 ) -> (Vec<u32>, SkipLayout) {
@@ -320,9 +320,9 @@ pub(super) struct Needs {
 
 impl Needs {
     fn state_size(&self) -> usize {
-        match self.orbit.bla() {
-            AnyTable::Complex(_) => COMPLEX_STATE_SIZE,
-            AnyTable::Matrix(_) => MATRIX_STATE_SIZE,
+        match self.orbit.linear_skips() {
+            LinearTable::Complex(_) => COMPLEX_STATE_SIZE,
+            LinearTable::Matrix(_) => MATRIX_STATE_SIZE,
         }
     }
 }
@@ -449,18 +449,18 @@ impl Tables {
             .min(limits.max_buffer_size);
         // Bindings may not be empty, but renders that never skip read no step
         let points_to_skip = if *skip { len } else { 0 };
-        let steps_size = match orbit.bla() {
-            AnyTable::Complex(table) => steps_size(table, points_to_skip, *deep),
-            AnyTable::Matrix(table) => steps_size(table, points_to_skip, *deep),
+        let steps_size = match orbit.linear_skips() {
+            LinearTable::Complex(table) => steps_size(table, points_to_skip, *deep),
+            LinearTable::Matrix(table) => steps_size(table, points_to_skip, *deep),
         };
         let largest = steps_size.max(orbit_size(len, *deep));
         if largest as u64 > limit {
             return Err(GpuError::TooLarge(largest as u64));
         }
         let points = upload_orbit(orbit, needs.max_iterations, *deep);
-        let (mut steps, skips) = match orbit.bla() {
-            AnyTable::Complex(table) => upload_steps(table, points_to_skip, *deep),
-            AnyTable::Matrix(table) => upload_steps(table, points_to_skip, *deep),
+        let (mut steps, skips) = match orbit.linear_skips() {
+            LinearTable::Complex(table) => upload_steps(table, points_to_skip, *deep),
+            LinearTable::Matrix(table) => upload_steps(table, points_to_skip, *deep),
         };
         if steps.is_empty() {
             steps.resize(4, 0);
