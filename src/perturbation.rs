@@ -1,9 +1,5 @@
 use crate::bla::{AnyTable, Skip, Tabled};
-#[cfg(feature = "gpu")]
-use crate::bla::{LinearTable, Step, Table};
 use crate::deep::{Big, with_shared_exponent};
-#[cfg(feature = "gpu")]
-use crate::formula::Mandelbrot;
 use crate::formula::{Complex, Linear, Map, Matrix, with_map};
 use crate::render::{CYCLE_CHECK_START, ESCAPE_RADIUS_SQR, Escape, Outcome};
 use crate::scaled::Scaled;
@@ -68,12 +64,10 @@ pub struct ReferenceOrbit {
     tiny: Vec<TinyPoint>,
     /// The derivative of the last point by c
     slope: Big<Matrix>,
-    /// The largest offset from the reference that the tables are valid for
+    /// The largest offset from the reference that `skips` is valid for
     reach: f64,
-    /// The table, once something needs it
+    /// Made once something needs it
     skips: OnceLock<AnyTable>,
-    #[cfg(feature = "gpu")]
-    linear_skips: OnceLock<Table<Step<Complex>>>,
 }
 
 /// A point of an orbit that is too close to 0 for f64, as a mantissa and an exponent of 2 for
@@ -154,8 +148,6 @@ impl ReferenceOrbit {
             tiny,
             reach,
             skips: OnceLock::new(),
-            #[cfg(feature = "gpu")]
-            linear_skips: OnceLock::new(),
         };
         for m in 0..orbit.points.len() - 1 {
             orbit.slope = orbit.next_slope(m);
@@ -240,10 +232,6 @@ impl ReferenceOrbit {
         if let Some(skips) = self.skips.get_mut() {
             skips.extend(self.formula, &self.points, self.reach);
         }
-        #[cfg(feature = "gpu")]
-        if let Some(skips) = self.linear_skips.get_mut() {
-            skips.extend::<Mandelbrot>(&self.points, self.reach);
-        }
     }
 
     /// The same orbit with a table for offsets up to `reach`.
@@ -259,8 +247,6 @@ impl ReferenceOrbit {
             slope: self.slope,
             reach,
             skips: OnceLock::new(),
-            #[cfg(feature = "gpu")]
-            linear_skips: OnceLock::new(),
         }
     }
 
@@ -356,18 +342,6 @@ impl ReferenceOrbit {
             skips.extend(self.formula, &self.points, self.reach);
             skips
         })
-    }
-
-    #[cfg(feature = "gpu")]
-    pub(crate) fn linear_skips(&self) -> LinearTable<'_> {
-        if self.formula != Formula::Mandelbrot {
-            return LinearTable::Matrix(Tabled::table(self.skips()));
-        }
-        LinearTable::Complex(self.linear_skips.get_or_init(|| {
-            let mut skips = Table::new();
-            skips.extend::<Mandelbrot>(&self.points, self.reach);
-            skips
-        }))
     }
 
     pub(crate) fn escape<const TRACK_DERIVATIVE: bool>(

@@ -26,6 +26,10 @@ fn fx_normalize(x: Fx) -> Fx {
     return Fx(ldexp(x.mantissa, vec2(-shift)), x.exponent + shift);
 }
 
+fn fx_plain(x: Fx) -> vec2<f32> {
+    return ldexp(x.mantissa, vec2(x.exponent));
+}
+
 fn fx_add(a: Fx, b: Fx) -> Fx {
     // A zero's exponent says nothing, so it must not decide the alignment
     if all(a.mantissa == vec2(0.0)) {
@@ -78,8 +82,9 @@ fn deep_maps(step: u32) -> DeepMaps {
     return DeepMaps(maps_at(params.skip_mantissas, step), exponents.x, exponents.y);
 }
 
-fn deep_skip(skip: DeepMaps, delta: Fx, dc: Fx) -> Fx {
-    return fx_add(fx_apply(skip.mantissas.a, skip.a_exponent, delta), fx_apply(skip.mantissas.b, skip.b_exponent, dc));
+fn deep_skip(skip: DeepMaps, w: Fx, dc: Fx) -> Fx {
+    let next = Fx(bent(skip.mantissas, fx_plain(w), w.mantissa), w.exponent);
+    return fx_add(next, fx_apply(skip.mantissas.b, skip.b_exponent, dc));
 }
 
 /// One step on from an offset to the orbit's point `m`.
@@ -120,15 +125,18 @@ fn deep_step(state_in: State, index: u32, pixel: vec2<f32>) -> State {
     }
     if level >= 0 {
         let skip = deep_maps(params.skips[level].x + ((state.m - 1u) >> u32(level)));
-        next = deep_skip(skip, delta, dc);
-        if DETECT_INTERIOR && contract(&state, skip.mantissas.a, skip.a_exponent) {
+        let w = fx_apply(skip.mantissas.a, skip.a_exponent, delta);
+        next = deep_skip(skip, w, dc);
+        // As a multiple of the same power of two as `a`
+        let slope = skip_slope(skip.mantissas, fx_plain(w));
+        if DETECT_INTERIOR && contract(&state, slope, skip.a_exponent) {
             return finish_interior(state, index);
         }
         if TRACK_DERIVATIVE {
             // Aligned at the larger of the two, so neither overflows
             let exponent = skip.a_exponent + state.exponent;
             let aligned = max(exponent, skip.b_exponent);
-            state.derivative = scaled(after(skip.mantissas.a, state.derivative), exponent - aligned)
+            state.derivative = scaled(after(slope, state.derivative), exponent - aligned)
                 + scaled(skip.mantissas.b, skip.b_exponent - aligned);
             state.exponent = aligned;
             state = normalize_derivative(state);

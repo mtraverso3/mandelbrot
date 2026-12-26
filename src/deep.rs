@@ -198,11 +198,7 @@ impl ReferenceOrbit {
                 let linear = step.a.apply(d);
                 delta = skip.bent(linear);
                 if small.is_some() || is_small(delta) {
-                    let next = if is_small(linear) {
-                        exact(small).mapped(step.a)
-                    } else {
-                        Big::new(delta, 0)
-                    };
+                    let next = exact(small).mapped(step.a).mapped(skip.turn(linear));
                     (small, delta) = stored(next.plus(dc.mapped(step.b)));
                 }
                 let slope = skip.slope(linear);
@@ -423,6 +419,17 @@ mod tests {
         let orbit = ReferenceOrbit::compute(&view, 270 * 15, 1.0);
         assert!(!orbit.tiny_points_within(270 * 15).is_empty());
         assert_eq!(orbit.len(), 271, "one period is enough");
+    }
+
+    /// Whose orbit comes close to 0 once a period, but then goes on.
+    #[test]
+    fn matches_exact_iteration_next_to_minibrots() {
+        let minibrot = minibrot_near_the_tip(190);
+        for shift in [2.0, 20.0] {
+            let view = minibrot.pan(shift, 0.3).zoom_at(0.0, 0.0, 4.0);
+            assert_exact_up_to_rounding(&view, 12, 190 * 15);
+            assert!(ReferenceOrbit::compute(&view, 190 * 15, 1.0).len() > 191);
+        }
     }
 
     /// At the tip of the real axis of every set, where orbits stay on the crease.
