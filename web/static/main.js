@@ -70,6 +70,8 @@ const autoZoom = createAutoZoom({
     drawFrom: screen.drawFrom,
     keyframeScale: () => (renderer.usesGpu() ? GPU_KEYFRAME_SCALE : 1),
     lastRenderSeconds: renderer.lastRenderSeconds,
+    // On iPhones, a keyframe stands out from the ones it lies on
+    overlaps: () => !window.matchMedia('(pointer: coarse)').matches,
     speed: panel.zoomSpeed,
     onChange: panel.showAutoZoom,
     onEnd: (destination) => {
