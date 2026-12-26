@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798243593185,
+  "lastUpdate": 1798244324020,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -6894,6 +6894,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.88",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 88.08 ms, max 91.08 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "3462c745a2b020e81cfb4c2e3f6763f45c5f016e",
+          "message": "Bring in detail gradually during auto zoom\n\nEvery doubling of the zoom replaced the whole picture with a sharper one,\nwhich showed as detail appearing at once. Keyframes now lie on top of the\nones before them as soon as they are ready, starting small in the center\nand fading out towards their edges, so detail grows outwards from there.\n\nClicking somewhere during a zoom keeps the keyframes already drawn instead\nof falling back to a blurrier one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T16:16:48-08:00",
+          "tree_id": "c3198a27c09d1a6ca49123e620e6c0551b1f9658",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/3462c745a2b020e81cfb4c2e3f6763f45c5f016e"
+        },
+        "date": 1798244323290,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 29.41,
+            "range": "± 2.05",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 27.69 ms, max 36.77 ms, 34 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 23.24,
+            "range": "± 1.07",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 21.97 ms, max 26.14 ms, 43 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 289.11,
+            "range": "± 3.59",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 286.42 ms, max 296.61 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 235.54,
+            "range": "± 20.02",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 223.76 ms, max 280.29 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 321.99,
+            "range": "± 2.18",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 319.77 ms, max 326.43 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 253.36,
+            "range": "± 1.58",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 252.79 ms, max 257.02 ms, 5 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 70.72,
+            "range": "± 1.56",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 68.90 ms, max 76.20 ms, 15 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 364.9,
+            "range": "± 5.55",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 357.20 ms, max 370.74 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 310.4,
+            "range": "± 2.82",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 306.98 ms, max 313.88 ms, 3 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 88.43,
+            "range": "± 1.94",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 84.85 ms, max 90.81 ms, 12 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 40.33,
+            "range": "± 0.93",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 39.16 ms, max 42.67 ms, 25 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 67.44,
+            "range": "± 6.54",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 64.27 ms, max 91.16 ms, 15 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 7.94,
+            "range": "± 0.28",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 7.57 ms, max 8.82 ms, 50 samples; AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 65.07,
+            "range": "± 1.01",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 64.35 ms, max 68.95 ms, 16 samples; AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
