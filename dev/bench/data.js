@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798560988027,
+  "lastUpdate": 1798561623778,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -7870,6 +7870,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.52",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 47.58 ms, max 50.01 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "d8834a2ba25660d17f14d2bff0b369b32aeb48ce",
+          "message": "Keep the view centered on phones\n\nThe open menu covered the middle of the picture, which now moves up into the\nspace above it. Pinching the menu zoomed the whole page with no way back. Auto\nzoom left targets near an edge off center, and flights then ended with a jump.\nThe canvas also follows size changes that the window does not report.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:25:13-08:00",
+          "tree_id": "a08045e7dadcaed1c035286e61051bdde72ecc40",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/d8834a2ba25660d17f14d2bff0b369b32aeb48ce"
+        },
+        "date": 1798561623146,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 40.99,
+            "range": "± 3.19",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 39.39 ms, max 51.93 ms, 24 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 30.91,
+            "range": "± 0.74",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 30.10 ms, max 33.39 ms, 33 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 388.48,
+            "range": "± 3.27",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 385.96 ms, max 394.52 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 281.7,
+            "range": "± 3.66",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 278.60 ms, max 289.50 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 437.96,
+            "range": "± 19.01",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 425.59 ms, max 478.07 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 338.07,
+            "range": "± 1.4",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 337.74 ms, max 340.78 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 93.01,
+            "range": "± 1.61",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 92.95 ms, max 98.42 ms, 11 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 522.76,
+            "range": "± 11.05",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 500.30 ms, max 524.59 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 176.74,
+            "range": "± 1.33",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 175.01 ms, max 178.27 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 78.89,
+            "range": "± 1.25",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 78.00 ms, max 82.66 ms, 13 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.97,
+            "range": "± 0.78",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.68 ms, max 49.36 ms, 22 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 85.25,
+            "range": "± 0.98",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 83.60 ms, max 87.37 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 10.34,
+            "range": "± 0.33",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 10.05 ms, max 11.63 ms, 50 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 47.87,
+            "range": "± 0.42",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 47.60 ms, max 49.16 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
