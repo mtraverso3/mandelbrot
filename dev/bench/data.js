@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798320621178,
+  "lastUpdate": 1798560988027,
   "repoUrl": "https://github.com/mtraverso3/mandelbrot",
   "entries": {
     "Mandelbrot benchmarks": [
@@ -7748,6 +7748,128 @@ window.BENCHMARK_DATA = {
             "range": "± 0.92",
             "unit": "ms",
             "extra": "1024x820 view, chose 384000 iterations; min 48.29 ms, max 51.98 ms, 21 samples; Intel(R) Xeon(R) 6975P-C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "marcostraverso2003@gmail.com",
+            "name": "Marcos Traverso",
+            "username": "mtraverso3"
+          },
+          "distinct": true,
+          "id": "a3837fa8467174f1fbdd05beddbcf992bca7ec2c",
+          "message": "Skip more iterations in deep views on the GPU\n\nThe shaders now use the skips with a quadratic term that the CPU has, so\nboth share one table. Bends too large for f32, past points close to zero,\nfall back to a linear skip.\n\nVery small products no longer cut the reach of skips past such points, and\noffsets below f64's plain range keep their quadratic term there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:14:09-08:00",
+          "tree_id": "c89cce379677ab51b9e5f8b511aa8951aeed739c",
+          "url": "https://github.com/mtraverso3/mandelbrot/commit/a3837fa8467174f1fbdd05beddbcf992bca7ec2c"
+        },
+        "date": 1798560987026,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "render/mandelbrot/normal",
+            "value": 40.12,
+            "range": "± 4.22",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 38.88 ms, max 53.86 ms, 24 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/flat",
+            "value": 31.53,
+            "range": "± 0.94",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 30.00 ms, max 33.89 ms, 32 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/normal",
+            "value": 391.85,
+            "range": "± 3.48",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 385.66 ms, max 394.93 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mini-mandelbrot/flat",
+            "value": 291.3,
+            "range": "± 5.83",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 284.66 ms, max 302.37 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/spirals/normal",
+            "value": 436.93,
+            "range": "± 21.12",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 425.85 ms, max 483.29 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/quad-spiral/normal",
+            "value": 335.94,
+            "range": "± 2.33",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 4 threads; min 333.06 ms, max 340.32 ms, 5 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/1-thread",
+            "value": 92.61,
+            "range": "± 0.33",
+            "unit": "ms",
+            "extra": "1024x820, 1500 iterations, 1 threads; min 92.27 ms, max 93.33 ms, 11 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/mandelbrot/normal/full-res",
+            "value": 524.47,
+            "range": "± 0.11",
+            "unit": "ms",
+            "extra": "4096x3280, 1500 iterations, 4 threads; min 524.34 ms, max 524.62 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/deep-seahorse/normal",
+            "value": 176.51,
+            "range": "± 1.5",
+            "unit": "ms",
+            "extra": "320x256, 30000 iterations, 4 threads; min 175.78 ms, max 179.27 ms, 3 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "render/misiurewicz-1e100/normal",
+            "value": 79.78,
+            "range": "± 1",
+            "unit": "ms",
+            "extra": "1024x820, 3000 iterations, 4 threads; min 78.31 ms, max 81.56 ms, 13 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "encode/png/full-res",
+            "value": 46.39,
+            "range": "± 0.65",
+            "unit": "ms",
+            "extra": "4096x3280, 5369 KiB; min 46.22 ms, max 48.48 ms, 22 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "downsample/lanczos3/full-res",
+            "value": 84.71,
+            "range": "± 1.41",
+            "unit": "ms",
+            "extra": "4096x3280 -> 2048x1640; min 83.51 ms, max 88.37 ms, 12 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/mini-mandelbrot",
+            "value": 10.33,
+            "range": "± 0.45",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 96000 iterations; min 9.93 ms, max 12.36 ms, 50 samples; AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "auto-iterations/deep-seahorse",
+            "value": 47.85,
+            "range": "± 0.52",
+            "unit": "ms",
+            "extra": "1024x820 view, chose 384000 iterations; min 47.58 ms, max 50.01 ms, 21 samples; AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
