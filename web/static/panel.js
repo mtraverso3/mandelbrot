@@ -144,6 +144,19 @@ function setPanelCollapsed(collapsed) {
     toggle.setAttribute('aria-expanded', String(!collapsed));
 }
 
+// Where the panel lies along the bottom, as in style.css, the picture moves up to have its center
+// in the middle of what is left. The panel hides the gap below it.
+function setupCentering() {
+    const alongBottom = window.matchMedia('(max-width: 600px) and (orientation: portrait)');
+    const center = () => {
+        const open = alongBottom.matches && !$('panel').classList.contains('collapsed');
+        const covered = open ? $('panel').offsetHeight : 0;
+        document.documentElement.style.setProperty('--picture-shift', `${-Math.round(covered / 2)}px`);
+    };
+    new ResizeObserver(center).observe($('panel'));
+    alongBottom.addEventListener('change', center);
+}
+
 /**
  * Fills in the panel and connects its controls to `state` and to `host`: `writeUrl(push)`,
  * `goToPreset()`, `zoomOut()`, `render()`, `resize()`, `exportImage(scale)`,
@@ -235,6 +248,7 @@ export function setupControls(state, host) {
         setPanelCollapsed(!$('panel').classList.contains('collapsed'));
     });
     setPanelCollapsed(window.matchMedia('(max-width: 600px), (max-height: 500px)').matches);
+    setupCentering();
     for (const details of document.querySelectorAll('#panel details')) {
         const key = `open-${details.id}`;
         try {

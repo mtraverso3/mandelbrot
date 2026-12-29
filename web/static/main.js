@@ -1,4 +1,4 @@
-import init from './mandelbrot_web.js';
+import init, { difference } from './mandelbrot_web.js';
 import { createAutoZoom } from './autozoom.js';
 import { showShift } from './colorpanel.js';
 import { DEFAULT_COLORS } from './colors.js';
@@ -77,11 +77,21 @@ const autoZoom = createAutoZoom({
     onChange: panel.showAutoZoom,
     onEnd: (destination) => {
         stopAutoZoom();
+        // Short flights may end before the destination reaches the center
+        if (destination && isBeside(destination, state.view)) {
+            move(destination, { glide: true });
+            return;
+        }
         if (destination) state.view = destination;
         writeUrl(false);
         renderGently();
     },
 });
+
+// Whether views at the same zoom are more than a pixel apart
+function isBeside(view, other) {
+    return ['x', 'y'].some((axis) => Math.abs(difference(view[axis], other[axis], view.zoom)) * canvas.width > 1);
+}
 
 const motion = createMotion({
     size: () => canvas,
@@ -357,10 +367,14 @@ async function copyLink() {
 
 function setupResize() {
     let resizeTimer;
-    window.addEventListener('resize', () => {
+    const settle = () => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(resize, RESIZE_SETTLE_MS);
-    });
+    };
+    // For moves to a screen with another pixel ratio
+    window.addEventListener('resize', settle);
+    // Phones may change the size of the page without telling the window
+    new ResizeObserver(settle).observe(canvas);
 }
 
 async function main() {
@@ -379,7 +393,6 @@ async function main() {
         exportImage: renderer.exportImage,
     });
     setupPlaces(state, canvas, openPlace);
-    setupResize();
     setupInput(canvas, {
         view: () => state.view,
         navigate, glideTo, goToPreset, autoZoom, toggleAutoZoom, findMinibrot, toggleJulia,
@@ -387,6 +400,7 @@ async function main() {
     });
     await renderer.start();
     resizeCanvas();
+    setupResize();
     panel.updateExportScales(canvas);
     updateControls();
     render();

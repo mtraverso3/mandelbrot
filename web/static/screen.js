@@ -210,7 +210,7 @@ export function createScreen(canvas) {
     }
 
     // Fits the canvas to its size on the page at `scale` pixels per CSS pixel, returning whether
-    // that changed it
+    // that changed it. The picture keeps its center and fills the width, as views do.
     function resize(scale) {
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
         const height = Math.max(1, Math.round(canvas.clientHeight * scale));
@@ -222,7 +222,8 @@ export function createScreen(canvas) {
         snapshot.getContext('2d').drawImage(canvas, 0, 0);
         canvas.width = width;
         canvas.height = height;
-        context.drawImage(snapshot, 0, 0, width, height);
+        const drawn = (snapshot.height * width) / snapshot.width;
+        context.drawImage(snapshot, 0, (height - drawn) / 2, width, drawn);
         return true;
     }
 

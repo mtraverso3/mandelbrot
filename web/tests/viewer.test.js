@@ -211,6 +211,99 @@ suite('views', { timeout: 60_000 }, () => {
         assert.deepEqual(page.errors, []);
         await page.close();
     });
+
+    test('brings what auto zoom heads for to the center', async () => {
+        const page = await viewer.open();
+        const offsets = await page.evaluate(async () => {
+            const load = (name) => import(new URL(name, document.querySelector('script[src]').src));
+            const [{ createAutoZoom }, { createScreen }, { panned, rectIn }, { difference }] = await Promise.all(
+                ['autozoom.js', 'screen.js', 'view.js', 'mandelbrot_web.js'].map(load),
+            );
+            // Keyframes come a third of a second after their request
+            let now = 0;
+            let refresh;
+            performance.now = () => now;
+            window.requestAnimationFrame = (callback) => {
+                refresh = callback;
+            };
+            const picture = () => Object.assign(document.createElement('canvas'), { width: 40, height: 80 });
+            const start = { fractal: 'mandelbrot', x: '0', y: '1', zoom: '1' };
+            const offsets = [];
+            for (const [dx, dy, clicked] of [[0.45, 0, false], [0.2, 0.9, false], [0.45, 0, true], [0.2, 0.9, true]]) {
+                const canvas = picture();
+                const screen = createScreen(canvas);
+                screen.keep(start);
+                const target = { ...panned(start, dx, dy), zoom: '1000' };
+                const arriving = [];
+                let view = start;
+                const zoom = createAutoZoom({
+                    ...screen,
+                    view: () => start,
+                    show: (shown) => {
+                        view = shown;
+                    },
+                    size: () => canvas,
+                    rectIn: (source, shown) => rectIn(source, shown, canvas),
+                    renderKeyframe: (rendered) => new Promise((resolve) => {
+                        arriving.push({ at: now + 333, arrive: () => resolve({ canvas: picture(), view: rendered }) });
+                    }),
+                    keyframeScale: () => 1,
+                    lastRenderSeconds: () => 0.3,
+                    speed: () => 1.4,
+                    onChange: () => {},
+                    onEnd: () => {},
+                });
+                zoom.start(clicked ? null : target);
+                if (clicked) zoom.retarget((0.5 + dx) * canvas.width, canvas.height / 2 + dy * canvas.width);
+                while (Number(view.zoom) < 1000 && now < 1e5) {
+                    now += 1000 / 60;
+                    while (arriving[0]?.at <= now) {
+                        arriving.shift().arrive();
+                        await new Promise((resolve) => setTimeout(resolve));
+                    }
+                    refresh(now);
+                }
+                zoom.stop();
+                offsets.push(Math.hypot(...['x', 'y'].map((axis) => difference(target[axis], view[axis], view.zoom))));
+            }
+            return offsets;
+        });
+        for (const offset of offsets) assert.ok(offset < 0.05, `ends ${offset} of the width off center`);
+        await page.close();
+    });
+
+    test('centers the picture above the menu on phones', async () => {
+        const page = await viewer.open();
+        await page.setViewportSize({ width: 400, height: 680 });
+        const centers = () => page.evaluate(() => {
+            const picture = document.querySelector('#view').getBoundingClientRect();
+            const panel = document.querySelector('#panel');
+            const open = !panel.classList.contains('collapsed');
+            return [picture.top + picture.height / 2, (open ? panel.getBoundingClientRect().top : innerHeight) / 2];
+        });
+        const assertCentered = async () => {
+            await page.waitForTimeout(400);
+            const [picture, free] = await centers();
+            assert.ok(Math.abs(picture - free) <= 1, `centered at ${picture} instead of ${free}`);
+        };
+        await assertCentered();
+        await page.click('#toggle-panel');
+        await assertCentered();
+        await page.click('#colors > summary');
+        await assertCentered();
+        await page.click('#toggle-panel');
+        await assertCentered();
+        await page.close();
+    });
+
+    test('fits the canvas when only the page changes its size', async () => {
+        const page = await viewer.open();
+        await page.evaluate(() => {
+            document.documentElement.style.height = '120px';
+        });
+        await page.waitForFunction(() => document.querySelector('#view').height === 120);
+        await page.close();
+    });
 });
 
 for (const gpu of [false, true]) {

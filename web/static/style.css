@@ -16,6 +16,21 @@ html, body {
     background: #000;
     color: var(--text);
     font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    /* Pinching the menu would zoom the page, and the picture takes all pinches that could undo it */
+    touch-action: pan-x pan-y;
+}
+
+#picture {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform: translateY(var(--picture-shift, 0));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    #picture {
+        transition: transform 0.2s ease-out;
+    }
 }
 
 #view {

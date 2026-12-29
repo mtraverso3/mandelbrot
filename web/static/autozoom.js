@@ -36,13 +36,18 @@ const FADE_TO = 1;
 const FADE_SECONDS = 0.5;
 // The share of a keyframe, from each edge to the center, over which it fades out
 const EDGE = 0.4;
-// The target's offset from the center shrinks as zoom^-(centering - 1). Keyframes only cover
+// The target's offset from the center halves with each doubling of the zoom. Keyframes only cover
 // the path while the view moves by less than their edges grow, so targets far off center are
-// centered more slowly, down to not at all, like zooming in at the cursor.
-const CENTERING = 2;
+// centered more slowly at first. This is how fast the view may move, as a share of the edges'.
 const COVER_MARGIN = 0.9;
+// Targets closer to the edge are centered as slowly as this
+const MAX_OFFSET = 0.99;
 // A new path takes over from the old one gradually over this depth
 const BLEND = 2;
+// Where that moves too fast along with centering, centering waits, longer by this depth each try,
+// and then sets in gradually over another depth
+const WAIT_STEP = 0.5;
+const CENTERING_EASE = 1;
 // Seconds for the zoom rate to settle, so it eases in and out of speed changes and stalls
 const EASE_SECONDS = 0.5;
 // In doublings per second, so easing towards the end of the zoom arrives there
@@ -107,13 +112,24 @@ export function createAutoZoom(host) {
     function viewOn(segment, at) {
         if (at > end.depth) return viewOn(segment, end.depth);
         const zoom = at === end.depth ? end.zoom : zoomFromLog2(at);
-        // Distances grow with the depth, but the target draws closer faster
-        const shrink = 2 ** ((segment.depth - at) * (segment.centering - 1));
+        const shrink = offsetLeft(segment, at);
         const own = panned({ ...segment.target, zoom }, segment.dx * shrink, segment.dy * shrink);
         if (!segment.replaces || at >= segment.depth + BLEND) return own;
         const weight = smoothstep((at - segment.depth) / BLEND);
         const old = viewOn(segment.replaces, at);
         return panned(old, weight * difference(own.x, old.x, zoom), weight * difference(own.y, old.y, zoom));
+    }
+
+    // The share of the target's offset from the center, in widths of the view, that is left at
+    // depth `at`. With the offset as a share of the way to the edge, the view moves at a constant
+    // `pace` until the offset is down to half of that, and halves it with each doubling from there.
+    function offsetLeft({ depth, offset, pace, wait }, at) {
+        if (!offset) return 0;
+        let centered = Math.max(at - depth - wait, 0);
+        if (wait) centered = centered < CENTERING_EASE ? centered ** 2 / 2 / CENTERING_EASE : centered - CENTERING_EASE / 2;
+        const slow = Math.max(Math.log2(pace / 2 / (pace - offset)), 0);
+        const left = slow ? pace - (pace - offset) * 2 ** Math.min(centered, slow) : offset;
+        return (left / offset) * 2 ** -Math.max(centered - slow, 0);
     }
 
     const viewAt = (at) => viewOn(segmentAt(at), at);
@@ -144,13 +160,14 @@ export function createAutoZoom(host) {
         const dx = difference(view.x, target.x, view.zoom);
         const dy = difference(view.y, target.y, view.zoom);
         const { width, height } = host.size();
-        const room = Math.min(1 / 2 / Math.abs(dx), height / width / 2 / Math.abs(dy));
-        const segment = { target, depth: from, dx, dy, centering: Math.max(Math.min(CENTERING, COVER_MARGIN * room), 1), replaces };
-        // Blending into a sharp turn moves faster than either path, so it centers more gently
-        // or, failing that, turns without blending
+        // As a share of the way from the center to the edge
+        const offset = Math.min(2 * Math.max(Math.abs(dx), Math.abs(dy) * (width / height)), MAX_OFFSET);
+        const segment = { target, depth: from, dx, dy, offset, pace: Math.max(COVER_MARGIN, (1 + offset) / 2), wait: 0, replaces };
+        // Blending into a sharp turn moves faster than either path, so it centers later or,
+        // failing that, turns without blending
         while (segment.replaces && fastest(segment) > 1) {
-            if (segment.centering > 1) segment.centering = Math.max(segment.centering - 0.25, 1);
-            else segment.replaces = null;
+            if (segment.wait < BLEND) segment.wait += WAIT_STEP;
+            else Object.assign(segment, { wait: 0, replaces: null });
         }
         path = path.filter((segment) => segment.depth < from);
         path.push(segment);
